@@ -1,6 +1,11 @@
 <div align="center">
 
-# 🔌 portwhy
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/wordmark-dark.svg">
+    <img src="assets/logo/wordmark-light.svg" alt="portwhy" width="360">
+  </picture>
+</h1>
 
 **Why is this port taken — and can I free it?**
 One command that explains who holds a port and stops it the right way.
