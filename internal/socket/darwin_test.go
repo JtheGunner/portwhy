@@ -244,10 +244,29 @@ func TestBindAll_PrivilegedPortWithoutRoot(t *testing.T) {
 		t.Skip("something listens on 127.0.0.1:1")
 	}
 
-	for kind, want := range map[int]bool{syscall.SOCK_STREAM: true, syscall.SOCK_DGRAM: false} {
-		free, err := bindAll(kind, []syscall.Sockaddr{address}, true)
-		if err != nil || free != want {
-			t.Errorf("kind %d: bindAll = %v, %v, want %v", kind, free, err, want)
-		}
+	free, err := bindAll(syscall.SOCK_STREAM, []syscall.Sockaddr{address}, true)
+	if err != nil || !free {
+		t.Errorf("bindAll = %v, %v, want true", free, err)
+	}
+}
+
+// A UDP socket on a multicast address is not among the interface addresses.
+func TestDarwinCollector_ProbeFreeSeesMulticastUDPSocket(t *testing.T) {
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Close(fd) }()
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{224, 0, 0, 251}}); err != nil {
+		t.Skipf("cannot bind a multicast address: %v", err)
+	}
+	bound, err := syscall.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := uint16(bound.(*syscall.SockaddrInet4).Port)
+
+	if free, err := (darwinCollector{}).ProbeFree(port); err != nil || free {
+		t.Errorf("ProbeFree(%d) = %v, %v, want false", port, free, err)
 	}
 }

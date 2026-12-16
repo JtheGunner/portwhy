@@ -112,8 +112,8 @@ func readSysctl(name string) (data []byte, err error) {
 // ProbeFree implements PortProber. A bind without address reuse that succeeds
 // proves the port free, but it also fails on mere TIME_WAIT leftovers. Then
 // every local address is bound with address reuse, which only a live socket on
-// that same address blocks. Without root, ports below 1024 can only be bound on
-// the wildcard addresses; TCP then tries to connect to the other addresses.
+// that same address blocks. This second step is for TCP only. Without root, ports below 1024 can only be bound on
+// the wildcard addresses, so it then tries to connect to the other addresses.
 func (c darwinCollector) ProbeFree(port uint16) (bool, error) {
 	for _, kind := range []int{syscall.SOCK_STREAM, syscall.SOCK_DGRAM} {
 		free, err := bindAll(kind, wildcards(port), false)
@@ -122,6 +122,11 @@ func (c darwinCollector) ProbeFree(port uint16) (bool, error) {
 		}
 		if free {
 			continue
+		}
+		// UDP leaves no TIME_WAIT behind, so there is nothing to look past: a
+		// failed bind means a socket, maybe on an address that is not listed.
+		if kind == syscall.SOCK_DGRAM {
+			return false, nil
 		}
 		addresses, err := localAddresses(port)
 		if err != nil {
@@ -180,9 +185,8 @@ func localAddresses(port uint16) ([]syscall.Sockaddr, error) {
 func bindAll(kind int, addresses []syscall.Sockaddr, reuse bool) (bool, error) {
 	for _, address := range addresses {
 		err := bindOnce(kind, address, reuse)
-		if reuse && errors.Is(err, syscall.EACCES) {
-			// UDP cannot be asked, so it stays in doubt.
-			if kind != syscall.SOCK_STREAM || !refused(address) {
+		if reuse && kind == syscall.SOCK_STREAM && errors.Is(err, syscall.EACCES) {
+			if !refused(address) {
 				return false, nil
 			}
 			continue
