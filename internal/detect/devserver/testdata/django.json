@@ -1,0 +1,10 @@
+[
+  {"name": "manage.py", "cmdline": ["python3", "manage.py", "runserver"], "want": "Django"},
+  {"name": "macos framework python", "cmdline": ["/Library/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python", "-u", "/srv/shop/manage.py", "runserver", "0.0.0.0:8000"], "want": "Django"},
+  {"name": "django-admin", "cmdline": ["/srv/venv/bin/python3.12", "-X", "dev", "/srv/venv/bin/django-admin", "runserver"], "want": "Django"},
+  {"name": "django-admin directly", "cmdline": ["django-admin", "runserver"], "want": "Django"},
+  {"name": "other command", "cmdline": ["python", "manage.py", "migrate"], "want": ""},
+  {"name": "runserver of another script", "cmdline": ["python", "app.py", "runserver"], "want": ""},
+  {"name": "inline code", "cmdline": ["python", "-c", "pass", "manage.py", "runserver"], "want": ""},
+  {"name": "wrong interpreter", "cmdline": ["node", "manage.py", "runserver"], "want": ""}
+]

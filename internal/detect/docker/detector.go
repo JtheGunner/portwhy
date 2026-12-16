@@ -64,9 +64,7 @@ func (d *Detector) Detect(ctx context.Context, s socket.Socket, p *proc.Process)
 	// The inspect call is best effort: without it the container is still
 	// explained and stoppable, only uptime and restart policy are missing.
 	if in, err := d.api.InspectContainer(ctx, container.ID); err == nil {
-		if started := in.State.StartedAt; !started.IsZero() {
-			e.Details = append(e.Details, detect.Detail{Key: "Uptime", Value: detect.FormatUptime(d.now().Sub(started))})
-		}
+		e.Details = append(e.Details, detect.UptimeDetails(in.State.StartedAt, d.now())...)
 		policy := in.HostConfig.RestartPolicy.Name
 		if policy != "" && policy != "no" {
 			e.Details = append(e.Details, detect.Detail{Key: "Restart policy", Value: textutil.Clean(policy)})
@@ -75,7 +73,22 @@ func (d *Detector) Detect(ctx context.Context, s socket.Socket, p *proc.Process)
 			e.Hints = append(e.Hints, fmt.Sprintf("restart policy %q: the container comes back after a Docker restart", policy))
 		}
 	}
+	e.Details = append(e.Details, hostDetails(p)...)
 	return e, true
+}
+
+// hostDetails describes the local process holding the port, which forwards to
+// the container and is not part of it. The "Host " prefix keeps its facts apart
+// from those of the container. p is nil when the owner is not visible.
+func hostDetails(p *proc.Process) []detect.Detail {
+	if p == nil {
+		return nil
+	}
+	details := detect.OwnerDetails(*p)
+	for i := range details {
+		details[i].Key = "Host " + strings.ToLower(details[i].Key)
+	}
+	return details
 }
 
 // find returns the container publishing the socket's port, protocol and

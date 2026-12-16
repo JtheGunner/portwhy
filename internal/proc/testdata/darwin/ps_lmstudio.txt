@@ -1,0 +1,1 @@
+  812     1 devuser          Thu Nov 12 02:36:39 2026     /Applications/LM Studio.app/Contents/MacOS/LM Studio --port 1234

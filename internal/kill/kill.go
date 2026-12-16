@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -50,6 +52,21 @@ type Options struct {
 	Interactive bool
 	In          io.Reader
 	Out         io.Writer
+	// Ports are all ports whose cause the terminator stops. When there are
+	// several, the prompt and the dry run name them.
+	Ports []uint16
+}
+
+// portList renders Ports as "3000, 3001", or "" when there are not several.
+func (o Options) portList() string {
+	if len(o.Ports) < 2 {
+		return ""
+	}
+	names := make([]string, len(o.Ports))
+	for i, p := range o.Ports {
+		names[i] = strconv.Itoa(int(p))
+	}
+	return strings.Join(names, ", ")
 }
 
 func (o Options) grace() time.Duration {
@@ -81,7 +98,9 @@ type preflighter interface {
 	preflight(ctx context.Context) error
 }
 
-func configure(t Terminator, o Options) Terminator {
+// Configure applies the run options to t, so that Describe names the command
+// Terminate performs under them.
+func Configure(t Terminator, o Options) Terminator {
 	if a, ok := t.(optionAware); ok {
 		return a.withOptions(o)
 	}
@@ -90,9 +109,10 @@ func configure(t Terminator, o Options) Terminator {
 
 // Run stops the cause of a busy port with t after confirmation and verifies
 // afterwards that check reports the port as free. A nil check skips the
-// verification.
+// verification; use Verify to check several ports. Its errors do not name the
+// port; the caller reports it.
 func Run(ctx context.Context, t Terminator, port uint16, o Options, check PortChecker) error {
-	t = configure(t, o)
+	t = Configure(t, o)
 
 	if o.DryRun {
 		return dryRun(ctx, t, o)
@@ -106,7 +126,11 @@ func Run(ctx context.Context, t Terminator, port uint16, o Options, check PortCh
 		if !o.Interactive {
 			return ErrNotInteractive
 		}
-		ok, err := confirm(ctx, o.In, o.Out, fmt.Sprintf("Run '%s'? [y/N] ", t.Describe()))
+		scope := ""
+		if ports := o.portList(); ports != "" {
+			scope = " for ports " + ports
+		}
+		ok, err := confirm(ctx, o.In, o.Out, fmt.Sprintf("Run '%s'%s? [y/N] ", t.Describe(), scope))
 		if err != nil {
 			return err
 		}
@@ -121,7 +145,7 @@ func Run(ctx context.Context, t Terminator, port uint16, o Options, check PortCh
 	if err := t.Terminate(ctx); err != nil {
 		return err
 	}
-	return verifyFree(ctx, port, o, check)
+	return Verify(ctx, port, o, check)
 }
 
 // dryRun reports what a real run would do without signalling. A protected
@@ -134,12 +158,17 @@ func dryRun(ctx context.Context, t Terminator, o Options) error {
 			return werr
 		}
 	}
-	_, err := fmt.Fprintf(o.Out, "Dry run, would execute: %s\n", t.Describe())
+	scope := ""
+	if ports := o.portList(); ports != "" {
+		scope = " (ports " + ports + ")"
+	}
+	_, err := fmt.Fprintf(o.Out, "Dry run, would execute: %s%s\n", t.Describe(), scope)
 	return err
 }
 
-// verifyFree polls check until the port is free or the verify timeout passes.
-func verifyFree(ctx context.Context, port uint16, o Options, check PortChecker) error {
+// Verify polls check until the port is free or the verify timeout passes. A nil
+// check skips the verification.
+func Verify(ctx context.Context, port uint16, o Options, check PortChecker) error {
 	if check == nil {
 		return nil
 	}
@@ -147,13 +176,13 @@ func verifyFree(ctx context.Context, port uint16, o Options, check PortChecker) 
 	for {
 		free, err := check(ctx, port)
 		if err != nil {
-			return fmt.Errorf("checking port %d afterwards: %w", port, err)
+			return fmt.Errorf("checking the port afterwards: %w", err)
 		}
 		if free {
 			return nil
 		}
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("port %d: %w", port, ErrStillBusy)
+			return ErrStillBusy
 		}
 		if err := sleep(ctx, verifyInterval); err != nil {
 			return err

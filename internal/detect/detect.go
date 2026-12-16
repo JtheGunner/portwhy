@@ -29,11 +29,15 @@ type Detail struct {
 // Explanation describes the cause of a busy port. Terminator is nil when no
 // way to stop the cause is known.
 type Explanation struct {
-	Source     Source
-	Title      string
-	Details    []Detail
-	Hints      []string
-	Terminator kill.Terminator
+	Source Source
+	Title  string
+	// TitleNamesCause marks a Title that says what runs, such as a development
+	// server, so it is shown instead of the process name. Other sources than
+	// SourceProcess always show their title.
+	TitleNamesCause bool
+	Details         []Detail
+	Hints           []string
+	Terminator      kill.Terminator
 }
 
 // Detector recognises a socket. The process is nil when its owner is not
