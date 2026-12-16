@@ -2,6 +2,7 @@ package socket
 
 import (
 	"encoding/binary"
+	"net/netip"
 	"slices"
 	"testing"
 )
@@ -80,6 +81,7 @@ func TestParsePcblist_StatesAndAddresses(t *testing.T) {
 		pcb(3001, 5000, 1, 127, 0, 0, 1), tcpcb(10),
 		pcb(3002, 5000, 1, 127, 0, 0, 1), tcpcb(4),
 		pcb(3003, 0, 2, linkLocal...), tcpcb(1),
+		pcb(3004, 0, 2, netip.MustParseAddr("2001:db8:1234:5678:9abc:def0:1234:5678").AsSlice()...), tcpcb(1),
 		pcb(0, 0, 1), tcpcb(0),
 	)
 
@@ -91,6 +93,7 @@ func TestParsePcblist_StatesAndAddresses(t *testing.T) {
 		sock(3000, TCP, "0.0.0.0", Listen, 0),
 		sock(3001, TCP, "127.0.0.1", TimeWait, 0),
 		sock(3003, TCP, "fe80::1", Listen, 0),
+		sock(3004, TCP, "2001:db8:1234:5678:9abc:def0:1234:5678", Listen, 0),
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("parsePcblist = %v, want %v", got, want)
