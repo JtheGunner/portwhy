@@ -435,3 +435,32 @@ func TestTerminator_PropagatesError(t *testing.T) {
 func httpBlock(release <-chan struct{}) http.Handler {
 	return http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release })
 }
+
+func TestDetector_HostProcessFactsAreLabelledAsHost(t *testing.T) {
+	inspect := fixtureInspect(t)
+	api := &fakeAPI{containers: fixtureContainers(t), inspect: inspect}
+	owner := &proc.Process{
+		PID: 900, Name: "docker-proxy", Cmdline: []string{"docker-proxy", "-host-port", "8125"}, User: "root",
+		Cwd: "/", Started: inspect.State.StartedAt.Add(-time.Hour), Ancestors: []proc.Ancestor{{PID: 1, Name: "systemd"}},
+	}
+
+	got, ok := newTestDetector(api).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), owner)
+
+	if !ok {
+		t.Fatal("Detect() did not match")
+	}
+	want := map[string]string{
+		"Host command":    "docker-proxy -host-port 8125",
+		"Host user":       "root",
+		"Host cwd":        "/",
+		"Host started by": "docker-proxy ← systemd",
+		"Since":           inspect.State.StartedAt.Local().Format("2006-01-02 15:04"),
+		"Command":         "",
+		"User":            "",
+	}
+	for k, v := range want {
+		if g := detail(got.Details, k); g != v {
+			t.Errorf("detail %q = %q, want %q", k, g, v)
+		}
+	}
+}

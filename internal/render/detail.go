@@ -25,19 +25,28 @@ const (
 	// labelGapWidth separates a label from its value.
 	labelGapWidth = 2
 
-	labelProcess = "Process"
-	labelStop    = "Stop"
-	labelCommand = "Command"
-	labelCwd     = "Cwd"
+	labelProcess     = "Process"
+	labelHostProcess = "Host process"
+	labelStop        = "Stop"
+	labelCommand     = "Command"
+	labelHostCommand = "Host command"
+	labelCwd         = "Cwd"
+	labelHostCwd     = "Host cwd"
+	labelUptime      = "Uptime"
+	labelSince       = "Since"
 )
 
 // labelOrder ranks the labels that have a fixed place in a block. Everything
 // else keeps the order the detector gave it and sits between "Started by" and
-// the command.
-var labelOrder = map[string]int{labelProcess: 0, "User": 1, "Uptime": 2, "Started by": 3, labelCommand: 5, labelCwd: 6}
+// the command. The facts about a Docker container's local host process come
+// last, apart from those of the container.
+var labelOrder = map[string]int{
+	labelProcess: 0, "User": 1, labelUptime: 2, "Started by": 3, labelCommand: 5, labelCwd: 6,
+	labelHostProcess: 7, "Host user": 8, "Host started by": 9, labelHostCommand: 10, labelHostCwd: 11,
+}
 
 // displayLabels renames detector keys for the screen.
-var displayLabels = map[string]string{labelCwd: "Directory"}
+var displayLabels = map[string]string{labelCwd: "Directory", labelHostCwd: "Host directory"}
 
 // fact is one "Label  value" line of a block before it is wrapped.
 type fact struct {
@@ -182,7 +191,7 @@ func factLines(f fact, width int, g Glyphs) []string {
 	if width <= 0 {
 		return []string{f.value}
 	}
-	if f.label != displayLabel(labelCommand) {
+	if f.label != labelCommand && f.label != labelHostCommand {
 		return []string{fitWith(f.value, width, g.Ellipsis)}
 	}
 	lines := wrapWords(f.value, width)
@@ -255,15 +264,30 @@ func blockFacts(findings []report.Finding) []fact {
 		if n := len(findings) - 1; n > 0 {
 			value += fmt.Sprintf(" +%d more", n)
 		}
-		facts = append(facts, fact{labelProcess, value})
+		label := labelProcess
+		if primary.Explanation.Source == detect.SourceDocker {
+			label = labelHostProcess
+		}
+		facts = append(facts, fact{label, value})
 	}
+	since := ""
 	for _, d := range primary.Explanation.Details {
 		key, value := textutil.Clean(d.Key), textutil.Clean(d.Value)
 		// The block states the owner itself.
 		if key == labelProcess {
 			continue
 		}
+		// The start time shares the line of the uptime.
+		if key == labelSince {
+			since = value
+			continue
+		}
 		facts = append(facts, fact{key, value})
+	}
+	for i := range facts {
+		if facts[i].label == labelUptime && since != "" {
+			facts[i].value += fmt.Sprintf(" (since %s)", since)
+		}
 	}
 	slices.SortStableFunc(facts, func(a, b fact) int { return cmp.Compare(rankOf(a.label), rankOf(b.label)) })
 	for i := range facts {

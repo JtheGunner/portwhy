@@ -5,10 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- The detail view shows the start time next to the uptime.
+
 ### Changed
+- For a Docker container, the facts about the local process that holds the port are labelled `Host process`, `Host command`, `Host user`, `Host directory` and `Host started by`.
 - macOS: process details are collected once per run instead of per socket, so the overview of a busy machine takes well under a second instead of many seconds.
 
 ### Fixed
+- Docker, systemd and launchd explanations show the command line, user, working directory and parent chain, not only those of plain processes.
 - `--kill` no longer reports a failure when several processes hold a port and stopping all of them frees it.
 - Linux: every process that holds a socket is reported, not only the first one found, so an nginx master is no longer hidden behind one of its workers.
 - When a master and its workers share a port, `--kill` stops the master first, and the detail view names it and shows its stop command.
