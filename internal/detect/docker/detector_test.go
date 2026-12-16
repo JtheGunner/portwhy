@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/JtheGunner/portwhy/internal/detect"
+	"github.com/JtheGunner/portwhy/internal/proc"
 	"github.com/JtheGunner/portwhy/internal/socket"
 )
 
@@ -57,6 +59,19 @@ func fixtureInspect(t *testing.T) Inspect {
 	return in
 }
 
+func listener(port uint16, protocol socket.Protocol, addr string) socket.Socket {
+	return socket.Socket{Port: port, Protocol: protocol, Addr: netip.MustParseAddr(addr), State: socket.Listen}
+}
+
+// publishing returns a container that publishes 5432/tcp on each of ips.
+func publishing(ips ...string) []Container {
+	c := Container{ID: "c1", Names: []string{"/db"}, Image: "postgres:16"}
+	for _, ip := range ips {
+		c.Ports = append(c.Ports, Port{IP: ip, PrivatePort: 5432, PublicPort: 5432, Type: "tcp"})
+	}
+	return []Container{c}
+}
+
 func newTestDetector(api API) *Detector {
 	d := New(api)
 	d.now = func() time.Time { return time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC) }
@@ -79,11 +94,11 @@ func TestDetector_MatchesPublicPortAndProtocol(t *testing.T) {
 		match bool
 		title string
 	}{
-		{"tcp published", socket.Socket{Port: 8125, Protocol: socket.TCP}, true, `Docker container "pw-test" (nginx:1.27)`},
-		{"udp published", socket.Socket{Port: 5353, Protocol: socket.UDP}, true, `Docker container "pw-test" (nginx:1.27)`},
-		{"wrong protocol", socket.Socket{Port: 8125, Protocol: socket.UDP}, false, ""},
-		{"private port only", socket.Socket{Port: 80, Protocol: socket.TCP}, false, ""},
-		{"unrelated port", socket.Socket{Port: 9999, Protocol: socket.TCP}, false, ""},
+		{"tcp published", listener(8125, socket.TCP, "0.0.0.0"), true, `Docker container "pw-test" (nginx:1.27)`},
+		{"udp published", listener(5353, socket.UDP, "0.0.0.0"), true, `Docker container "pw-test" (nginx:1.27)`},
+		{"wrong protocol", listener(8125, socket.UDP, "0.0.0.0"), false, ""},
+		{"private port only", listener(80, socket.TCP, "0.0.0.0"), false, ""},
+		{"unrelated port", listener(9999, socket.TCP, "0.0.0.0"), false, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -101,10 +116,145 @@ func TestDetector_MatchesPublicPortAndProtocol(t *testing.T) {
 	}
 }
 
+func TestDetector_MatchesPublishedAddress(t *testing.T) {
+	// The default "-p 5432:5432" is reported once per address family.
+	dualStack := []string{"0.0.0.0", "::"}
+	tests := []struct {
+		name      string
+		published []string
+		sockAddr  string
+		match     bool
+	}{
+		{"same specific address", []string{"127.0.0.2"}, "127.0.0.2", true},
+		{"same port on another address", []string{"127.0.0.2"}, "127.0.0.1", false},
+		{"same specific IPv6 address", []string{"::1"}, "::1", true},
+		{"other IPv6 address", []string{"fd00::1"}, "::1", false},
+		{"loopback of the other family", []string{"127.0.0.1"}, "::1", false},
+		{"IPv4-mapped form of the address", []string{"127.0.0.1"}, "::ffff:127.0.0.1", true},
+		{"zoned socket address", []string{"fe80::1"}, "fe80::1%lo0", true},
+
+		{"dual-stack on IPv4 wildcard socket", dualStack, "0.0.0.0", true},
+		{"dual-stack on IPv6 wildcard socket", dualStack, "::", true},
+		// lsof reports every wildcard as 0.0.0.0, whatever its family.
+		{"IPv6 wildcard publication, IPv4 wildcard socket", []string{"::"}, "0.0.0.0", true},
+		// A dual-stack listener can show up as :: only.
+		{"IPv4 wildcard publication, IPv6 wildcard socket", []string{"0.0.0.0"}, "::", true},
+		{"no address means wildcard", []string{""}, "0.0.0.0", true},
+
+		{"wildcard publication, IPv4 loopback socket", dualStack, "127.0.0.1", false},
+		{"wildcard publication, IPv6 loopback socket", dualStack, "::1", false},
+		{"specific publication, wildcard socket", []string{"127.0.0.1"}, "0.0.0.0", false},
+		{"unreadable published address", []string{"nonsense"}, "127.0.0.1", false},
+
+		{"second publication matches", []string{"127.0.0.2", "127.0.0.3"}, "127.0.0.3", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			api := &fakeAPI{containers: publishing(tt.published...)}
+
+			_, ok := newTestDetector(api).Detect(context.Background(), listener(5432, socket.TCP, tt.sockAddr), nil)
+
+			if ok != tt.match {
+				t.Errorf("Detect() ok = %v, want %v (published %q, socket %s)", ok, tt.match, tt.published, tt.sockAddr)
+			}
+		})
+	}
+}
+
+func TestDetector_PicksContainerByAddress(t *testing.T) {
+	first, second := publishing("127.0.0.2")[0], publishing("127.0.0.3")[0]
+	second.ID, second.Names = "c2", []string{"/other-db"}
+	api := &fakeAPI{containers: []Container{first, second}}
+
+	got, ok := newTestDetector(api).Detect(context.Background(), listener(5432, socket.TCP, "127.0.0.3"), nil)
+
+	if !ok || got.Terminator.Describe() != "docker stop other-db" {
+		t.Errorf("Detect() = %v, %v, want the container published on 127.0.0.3", got, ok)
+	}
+}
+
+// Under Docker Desktop (likewise Colima and OrbStack) the listener belongs to
+// a VM helper that binds the published address, so a local process on another
+// address of the same port must not be taken for the container.
+func TestDetector_DockerDesktop(t *testing.T) {
+	helper := &proc.Process{PID: 700, Name: "com.docker.backend"}
+	local := &proc.Process{PID: 812, Name: "postgres"}
+	api := &fakeAPI{containers: publishing("0.0.0.0", "::")}
+	chain := detect.Chain(newTestDetector(api), detect.Generic())
+
+	tests := []struct {
+		name   string
+		addr   string
+		p      *proc.Process
+		source detect.Source
+	}{
+		{"helper listening for the container", "0.0.0.0", helper, detect.SourceDocker},
+		{"local server on IPv4 loopback", "127.0.0.1", local, detect.SourceProcess},
+		{"local server on IPv6 loopback", "::1", local, detect.SourceProcess},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := chain.Detect(context.Background(), listener(5432, socket.TCP, tt.addr), tt.p)
+
+			if !ok || got.Source != tt.source {
+				t.Errorf("Detect() = %v, %v, want source %q", got, ok, tt.source)
+			}
+		})
+	}
+}
+
+// Some setups (LAN exposure switched off, no admin rights, default Lima
+// forwarding) make the VM helper bind loopback although the container is
+// published on all interfaces. Taking the helper for a plain process would
+// offer to signal the Docker VM.
+func TestDetector_HelperOnLoopbackForWildcardPublication(t *testing.T) {
+	named := func(name string, cmdline ...string) *proc.Process {
+		return &proc.Process{PID: 700, Name: name, Cmdline: cmdline}
+	}
+	const mux = "/Users/dev/.colima/_lima/colima/ssh.sock [mux]"
+	wildcard := []string{"0.0.0.0", "::"}
+	tests := []struct {
+		name      string
+		published []string
+		addr      string
+		p         *proc.Process
+		match     bool
+	}{
+		{"Docker Desktop", wildcard, "127.0.0.1", named("com.docker.backend"), true},
+		{"Docker Desktop on IPv6 loopback", wildcard, "::1", named("com.docker.backend"), true},
+		// Linux truncates the process name to 15 characters.
+		{"truncated name", wildcard, "127.0.0.1", named("com.docker.back", "/opt/docker-desktop/bin/com.docker.backend"), true},
+		{"VPNKit", wildcard, "127.0.0.1", named("com.docker.vpnkit"), true},
+		{"OrbStack", wildcard, "127.0.0.1", named("OrbStack Helper"), true},
+		{"Lima", wildcard, "127.0.0.1", named("limactl"), true},
+		{"Lima ssh mux on macOS", wildcard, "127.0.0.1", named("ssh.sock [mux]", "ssh: "+mux), true},
+		{"Lima ssh mux on Linux", wildcard, "127.0.0.1", named("ssh", "ssh: /home/dev/.lima/default/ssh.sock [mux]"), true},
+		{"Rancher Desktop ssh mux", wildcard, "127.0.0.1", named("ssh", "ssh: /Users/dev/Library/Application Support/rancher-desktop/lima/0/ssh.sock [mux]"), true},
+
+		{"local server", wildcard, "127.0.0.1", named("postgres", "postgres", "-D", "/var/lib/postgres"), false},
+		{"own ssh tunnel", wildcard, "127.0.0.1", named("ssh", "ssh", "-L", "5432:db:5432", "lima-host"), false},
+		{"own ssh mux", wildcard, "127.0.0.1", named("ssh", "ssh: /Users/dev/.ssh/cm-db [mux]"), false},
+		{"owner not visible", wildcard, "127.0.0.1", nil, false},
+		{"helper on a network address", wildcard, "192.168.1.10", named("com.docker.backend"), false},
+		{"helper on another address than the specific publication", []string{"127.0.0.2"}, "127.0.0.1", named("com.docker.backend"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			api := &fakeAPI{containers: publishing(tt.published...)}
+
+			_, ok := newTestDetector(api).Detect(context.Background(), listener(5432, socket.TCP, tt.addr), tt.p)
+
+			if ok != tt.match {
+				t.Errorf("Detect() ok = %v, want %v (published %q, socket %s)", ok, tt.match, tt.published, tt.addr)
+			}
+		})
+	}
+}
+
 func TestDetector_ExplanationDetails(t *testing.T) {
 	api := &fakeAPI{containers: fixtureContainers(t), inspect: fixtureInspect(t)}
 
-	got, ok := newTestDetector(api).Detect(context.Background(), socket.Socket{Port: 8125, Protocol: socket.TCP}, nil)
+	got, ok := newTestDetector(api).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
 
 	if !ok {
 		t.Fatal("Detect() did not match")
@@ -147,7 +297,7 @@ func TestDetector_RestartPolicyHint(t *testing.T) {
 			in.HostConfig.RestartPolicy.Name = tt.policy
 			api := &fakeAPI{containers: fixtureContainers(t), inspect: in}
 
-			got, _ := newTestDetector(api).Detect(context.Background(), socket.Socket{Port: 8125, Protocol: socket.TCP}, nil)
+			got, _ := newTestDetector(api).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
 
 			if hasHint := len(got.Hints) > 0; hasHint != tt.wantHint {
 				t.Errorf("hint present = %v, want %v", hasHint, tt.wantHint)
@@ -162,7 +312,7 @@ func TestDetector_RestartPolicyHint(t *testing.T) {
 func TestDetector_InspectFailureStillExplains(t *testing.T) {
 	api := &fakeAPI{containers: fixtureContainers(t), inspectErr: errors.New("boom")}
 
-	got, ok := newTestDetector(api).Detect(context.Background(), socket.Socket{Port: 8125, Protocol: socket.TCP}, nil)
+	got, ok := newTestDetector(api).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
 
 	if !ok || got.Terminator == nil {
 		t.Fatalf("Detect() = %v, %v, want a match with a Terminator despite the failed inspect", got, ok)
@@ -180,7 +330,7 @@ func TestDetector_FetchesContainerListOnce(t *testing.T) {
 	d := newTestDetector(api)
 
 	for _, port := range []uint16{8125, 5432, 9999, 8125} {
-		d.Detect(context.Background(), socket.Socket{Port: port, Protocol: socket.TCP}, nil)
+		d.Detect(context.Background(), listener(port, socket.TCP, "0.0.0.0"), nil)
 	}
 
 	if api.listCalls != 1 {
@@ -193,7 +343,7 @@ func TestDetector_FailedListIsNotRetried(t *testing.T) {
 	d := newTestDetector(api)
 
 	for range 3 {
-		if _, ok := d.Detect(context.Background(), socket.Socket{Port: 8125, Protocol: socket.TCP}, nil); ok {
+		if _, ok := d.Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil); ok {
 			t.Fatal("Detect() matched although the daemon is unreachable")
 		}
 	}
@@ -211,7 +361,7 @@ func TestDetector_SilentFallbackOnHangingDaemon(t *testing.T) {
 	c.readTimeout = 100 * time.Millisecond
 
 	start := time.Now()
-	_, ok := New(c).Detect(context.Background(), socket.Socket{Port: 8125, Protocol: socket.TCP}, nil)
+	_, ok := New(c).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
 
 	if ok {
 		t.Error("Detect() matched against a hanging daemon")
@@ -229,7 +379,7 @@ func TestDetector_CleansExternalStrings(t *testing.T) {
 	in.HostConfig.RestartPolicy.Name = "always\x1b[0m"
 	api := &fakeAPI{containers: cs, inspect: in}
 
-	got, _ := newTestDetector(api).Detect(context.Background(), socket.Socket{Port: 8125, Protocol: socket.TCP}, nil)
+	got, _ := newTestDetector(api).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
 
 	var all []string
 	all = append(all, got.Title, got.Terminator.Describe())
@@ -249,7 +399,7 @@ func TestDetector_NameFallsBackToShortID(t *testing.T) {
 	cs[0].Names = nil
 	api := &fakeAPI{containers: cs, inspect: fixtureInspect(t)}
 
-	got, _ := newTestDetector(api).Detect(context.Background(), socket.Socket{Port: 8125, Protocol: socket.TCP}, nil)
+	got, _ := newTestDetector(api).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
 
 	if !strings.Contains(got.Title, "a1b2c3d4e5f6") {
 		t.Errorf("Title = %q, want the short container id", got.Title)
@@ -258,7 +408,7 @@ func TestDetector_NameFallsBackToShortID(t *testing.T) {
 
 func TestTerminator_PostsStop(t *testing.T) {
 	api := &fakeAPI{containers: fixtureContainers(t), inspect: fixtureInspect(t)}
-	got, _ := newTestDetector(api).Detect(context.Background(), socket.Socket{Port: 8125, Protocol: socket.TCP}, nil)
+	got, _ := newTestDetector(api).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
 
 	if err := got.Terminator.Terminate(context.Background()); err != nil {
 		t.Fatalf("Terminate error: %v", err)
@@ -272,7 +422,7 @@ func TestTerminator_PostsStop(t *testing.T) {
 
 func TestTerminator_PropagatesError(t *testing.T) {
 	api := &fakeAPI{containers: fixtureContainers(t), inspect: fixtureInspect(t), stopErr: errors.New("denied")}
-	got, _ := newTestDetector(api).Detect(context.Background(), socket.Socket{Port: 8125, Protocol: socket.TCP}, nil)
+	got, _ := newTestDetector(api).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
 
 	err := got.Terminator.Terminate(context.Background())
 

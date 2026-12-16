@@ -3,6 +3,9 @@ package docker
 import (
 	"context"
 	"fmt"
+	"net/netip"
+	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,11 +19,19 @@ import (
 
 const shortIDLength = 12
 
+// vmHelpers are the processes that forward published ports out of a Docker VM.
+var vmHelpers = []string{
+	"com.docker.backend", "com.docker.vpnkit", "vpnkit", // Docker Desktop
+	"OrbStack Helper", // OrbStack
+	"limactl",         // Lima, Colima, Rancher Desktop
+}
+
 // Detector explains a socket whose port a running container publishes. It
-// matches on the published port, not on the owning process: under Docker
-// Desktop, Colima and OrbStack the listener is a VM helper. The container list
-// is fetched at most once per Detector; when the daemon is unreachable the
-// Detector never matches, so the next detector in the chain takes over.
+// matches on the published port and address, because under Docker Desktop,
+// Colima and OrbStack the listener is a VM helper. The owning process only
+// matters when such a helper binds loopback (see publishedOn). The container list is fetched at most once per Detector; when the daemon is
+// unreachable the Detector never matches, so the next detector in the chain
+// takes over.
 type Detector struct {
 	api API
 	now func() time.Time
@@ -35,8 +46,8 @@ func New(api API) *Detector {
 }
 
 // Detect implements detect.Detector.
-func (d *Detector) Detect(ctx context.Context, s socket.Socket, _ *proc.Process) (*detect.Explanation, bool) {
-	container, port, ok := d.find(ctx, s)
+func (d *Detector) Detect(ctx context.Context, s socket.Socket, p *proc.Process) (*detect.Explanation, bool) {
+	container, port, ok := d.find(ctx, s, p)
 	if !ok {
 		return nil, false
 	}
@@ -67,8 +78,9 @@ func (d *Detector) Detect(ctx context.Context, s socket.Socket, _ *proc.Process)
 	return e, true
 }
 
-// find returns the container publishing the socket's port and protocol.
-func (d *Detector) find(ctx context.Context, s socket.Socket) (Container, Port, bool) {
+// find returns the container publishing the socket's port, protocol and
+// address. p is the socket's owner, nil when it is not visible.
+func (d *Detector) find(ctx context.Context, s socket.Socket, p *proc.Process) (Container, Port, bool) {
 	d.once.Do(func() {
 		// A failed fetch leaves the list empty and is not retried: every port
 		// of the run then falls through to the next detector at once.
@@ -77,13 +89,54 @@ func (d *Detector) find(ctx context.Context, s socket.Socket) (Container, Port, 
 		}
 	})
 	for _, c := range d.containers {
-		for _, p := range c.Ports {
-			if p.PublicPort == s.Port && strings.EqualFold(p.Type, string(s.Protocol)) {
-				return c, p, true
+		for _, port := range c.Ports {
+			if port.PublicPort == s.Port && strings.EqualFold(port.Type, string(s.Protocol)) && publishedOn(port.IP, s.Addr, p) {
+				return c, port, true
 			}
 		}
 	}
 	return Container{}, Port{}, false
+}
+
+// publishedOn reports whether a socket bound to addr and owned by owner can be
+// the listener of a port published on ip. A specific address only matches
+// itself. An empty ip means wildcard.
+//
+// A wildcard publication matches a wildcard socket, and a loopback socket only
+// when a VM helper owns it: some setups forward such a publication to loopback
+// only, while any other process there is a server of its own. The wildcard
+// families are not told apart: lsof reports both as 0.0.0.0 and a dual-stack
+// listener can show up as :: only. In return, a foreign IPv6-only listener on
+// :: next to a 0.0.0.0-only publication is attributed to the container.
+func publishedOn(ip string, addr netip.Addr, owner *proc.Process) bool {
+	published := netip.IPv4Unspecified()
+	if ip != "" {
+		parsed, err := netip.ParseAddr(ip)
+		if err != nil {
+			return false
+		}
+		published = parsed
+	}
+	addr = addr.Unmap().WithZone("")
+	if published.IsUnspecified() {
+		return addr.IsUnspecified() || (addr.IsLoopback() && isVMHelper(owner))
+	}
+	return published.Unmap() == addr
+}
+
+// isVMHelper reports whether p forwards ports for a Docker VM.
+func isVMHelper(p *proc.Process) bool {
+	if p == nil {
+		return false
+	}
+	// Linux truncates the process name, so the executable is checked too.
+	if slices.Contains(vmHelpers, p.Name) || len(p.Cmdline) > 0 && slices.Contains(vmHelpers, path.Base(p.Cmdline[0])) {
+		return true
+	}
+	// Lima forwards through an SSH control master that renames itself to
+	// "ssh: <instance directory>/ssh.sock [mux]".
+	title := strings.Join(p.Cmdline, " ")
+	return strings.HasPrefix(title, "ssh: ") && strings.Contains(title, "lima/") && strings.Contains(title, "/ssh.sock [mux]")
 }
 
 // containerName returns the container's first name without the leading slash,
