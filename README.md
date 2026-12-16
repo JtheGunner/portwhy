@@ -127,7 +127,7 @@ Whatever the source, the block shows the command line, user, working directory a
 
 Several processes of one service on the same port (a master and its workers) share one block. It is named after the parent process, and its stop command targets that one. A child with another name gets its own block below, without a stop command. When a service manager such as `systemd` holds the socket too (socket activation), `portwhy` does not signal it and says so instead. On a terminal, lines fit the terminal width, capped at 100 columns, and a long command wraps over at most three lines. Piped output uses 78 columns and is never shortened. Use `--wide` to use the full terminal width and keep long values intact. Terminals without Unicode support (`TERM=dumb` or a non-UTF-8 locale) get plain ASCII symbols and lines.
 
-With `--kill`, every port gets a status line (`✓` stopped, `ℹ` left untouched, `⚠` failed) on stderr, followed by a `Result` box.
+With `--kill`, a process, container or service that holds several of the ports is confirmed and stopped only once, and the prompt names those ports. Every port gets a status line (`✓` stopped, `ℹ` left untouched, `⚠` failed) on stderr, followed by a `Result` box.
 
 > [!TIP]
 > Add `--dry-run` to `--kill` to see exactly what would be executed without stopping anything.

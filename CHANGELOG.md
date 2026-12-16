@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - For a Docker container, the facts about the local process that holds the port are labelled `Host process`, `Host command`, `Host user`, `Host directory` and `Host started by`.
 - macOS: process details are collected once per run instead of per socket, so the overview of a busy machine takes well under a second instead of many seconds.
 - `--dry-run` without `--kill` is an error.
+- `--kill` asks once when one process, container or service holds several of the ports, names them in the prompt and reports each port on its own.
 
 ### Fixed
 - Docker, systemd and launchd explanations show the command line, user, working directory and parent chain, not only those of plain processes.
