@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/JtheGunner/portwhy/internal/detect"
 	"github.com/JtheGunner/portwhy/internal/proc"
 	"github.com/JtheGunner/portwhy/internal/socket"
 )
@@ -82,6 +83,25 @@ func TestListeningSocketGetsNoTimeWaitAdvice(t *testing.T) {
 	got := Advise(Input{Socket: listen(3000, "127.0.0.1", 10), Process: &proc.Process{PID: 10}})
 	if a := find(got, "TIME_WAIT"); a != nil {
 		t.Errorf("unexpected %+v", a)
+	}
+}
+
+func TestForwardingHelper(t *testing.T) {
+	helper := &proc.Process{PID: 700, Name: "com.docker.backend"}
+	sk := listen(5432, "127.0.0.1", 700)
+
+	a := find(Advise(Input{Socket: sk, Process: helper, Source: detect.SourceProcess}), "Docker Desktop")
+	if a == nil || a.Level != Warn || !strings.Contains(a.Text, "Do not kill") {
+		t.Errorf("advice = %+v, want a warning not to kill the helper", a)
+	}
+
+	for name, in := range map[string]Input{
+		"explained as a container": {Socket: sk, Process: helper, Source: detect.SourceDocker},
+		"ordinary process":         {Socket: sk, Process: &proc.Process{PID: 700, Name: "node"}},
+	} {
+		if got := Advise(in); len(got) != 0 {
+			t.Errorf("%s: advice = %+v, want none", name, got)
+		}
 	}
 }
 

@@ -218,6 +218,8 @@ With port arguments (single ports or ranges), `0` and `1` follow the real occupa
 - portwhy never stops PID 1 or itself, re-checks the process start time before signalling (PID reuse), and verifies afterwards that the port is free.
 - A process owned by another user is reported with a `sudo` hint. portwhy never escalates silently.
 - A port held by a process that portwhy cannot see is never reported as free.
+- Known port forwarding helpers of a container runtime or its VM (Docker Desktop, `docker-proxy`, OrbStack, Lima, Colima, Rancher Desktop, rootless Docker) are never stopped, because that can take down the whole environment. portwhy explains them with a warning, and `--kill` exits with code `3`. A port that a reachable daemon reports as published is stopped with `docker stop` as usual.
+- Containers are looked up through the first Docker socket that answers: `DOCKER_HOST` (`unix://` only), the current Docker context, the system and rootless sockets, then those of Docker Desktop, Colima, OrbStack and Rancher Desktop.
 - Ctrl-C ends `--kill` immediately, also at a prompt: nothing more is asked or signalled. A signal already sent is not undone.
 - Hints warn when the cause will come back, for example a Docker restart policy or a systemd `Restart=` setting. A systemd explanation says whether the port holder is the main process of the unit and warns that `systemctl stop` ends the whole unit.
 

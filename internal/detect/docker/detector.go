@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
-	"path"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,30 +17,25 @@ import (
 
 const shortIDLength = 12
 
-// vmHelpers are the processes that forward published ports out of a Docker VM.
-var vmHelpers = []string{
-	"com.docker.backend", "com.docker.vpnkit", "vpnkit", // Docker Desktop
-	"OrbStack Helper", // OrbStack
-	"limactl",         // Lima, Colima, Rancher Desktop
-}
-
 // Detector explains a socket whose port a running container publishes. It
 // matches on the published port and address, because under Docker Desktop,
 // Colima and OrbStack the listener is a VM helper. The owning process only
-// matters when such a helper binds loopback (see publishedOn). The container list is fetched at most once per Detector; when the daemon is
-// unreachable the Detector never matches, so the next detector in the chain
-// takes over.
+// matters when such a helper binds loopback (see publishedOn). The daemons are
+// asked at most once per Detector and the first one that answers, in the given
+// order, is used; when none does, the Detector never matches, so the next
+// detector in the chain takes over.
 type Detector struct {
-	api API
-	now func() time.Time
+	apis []API
+	now  func() time.Time
 
 	once       sync.Once
+	api        API // the daemon that answered
 	containers []Container
 }
 
-// New returns a Detector that asks api for the container list.
-func New(api API) *Detector {
-	return &Detector{api: api, now: time.Now}
+// New returns a Detector for the daemons behind apis, the preferred one first.
+func New(apis ...API) *Detector {
+	return &Detector{apis: apis, now: time.Now}
 }
 
 // Detect implements detect.Detector.
@@ -94,13 +87,9 @@ func hostDetails(p *proc.Process) []detect.Detail {
 // find returns the container publishing the socket's port, protocol and
 // address. p is the socket's owner, nil when it is not visible.
 func (d *Detector) find(ctx context.Context, s socket.Socket, p *proc.Process) (Container, Port, bool) {
-	d.once.Do(func() {
-		// A failed fetch leaves the list empty and is not retried: every port
-		// of the run then falls through to the next detector at once.
-		if cs, err := d.api.ListContainers(ctx); err == nil {
-			d.containers = cs
-		}
-	})
+	// A failed fetch is not retried: every port of the run then falls through
+	// to the next detector at once.
+	d.once.Do(func() { d.connect(ctx) })
 	for _, c := range d.containers {
 		for _, port := range c.Ports {
 			if port.PublicPort == s.Port && strings.EqualFold(port.Type, string(s.Protocol)) && publishedOn(port.IP, s.Addr, p) {
@@ -109,6 +98,39 @@ func (d *Detector) find(ctx context.Context, s socket.Socket, p *proc.Process) (
 		}
 	}
 	return Container{}, Port{}, false
+}
+
+// connect asks all daemons at once, so that hanging ones cost one timeout
+// rather than one each, and keeps the answer of the first in order that
+// succeeded.
+func (d *Detector) connect(ctx context.Context) {
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+
+	type answer struct {
+		containers []Container
+		err        error
+	}
+	answers := make([]chan answer, len(d.apis))
+	for i, api := range d.apis {
+		answers[i] = make(chan answer, 1)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cs, err := api.ListContainers(ctx)
+			answers[i] <- answer{cs, err}
+		}()
+	}
+	for i, ch := range answers {
+		if a := <-ch; a.err == nil {
+			d.api, d.containers = d.apis[i], a.containers
+			return
+		}
+	}
 }
 
 // publishedOn reports whether a socket bound to addr and owned by owner can be
@@ -139,17 +161,8 @@ func publishedOn(ip string, addr netip.Addr, owner *proc.Process) bool {
 
 // isVMHelper reports whether p forwards ports for a Docker VM.
 func isVMHelper(p *proc.Process) bool {
-	if p == nil {
-		return false
-	}
-	// Linux truncates the process name, so the executable is checked too.
-	if slices.Contains(vmHelpers, p.Name) || len(p.Cmdline) > 0 && slices.Contains(vmHelpers, path.Base(p.Cmdline[0])) {
-		return true
-	}
-	// Lima forwards through an SSH control master that renames itself to
-	// "ssh: <instance directory>/ssh.sock [mux]".
-	title := strings.Join(p.Cmdline, " ")
-	return strings.HasPrefix(title, "ssh: ") && strings.Contains(title, "lima/") && strings.Contains(title, "/ssh.sock [mux]")
+	h, ok := HelperOf(p)
+	return ok && h.vm
 }
 
 // containerName returns the container's first name without the leading slash,

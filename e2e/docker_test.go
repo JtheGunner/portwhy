@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -52,12 +53,23 @@ func requireDocker(t *testing.T) dockerCLI {
 		t.Skip(reason)
 	}
 	home, _ := os.UserHomeDir()
-	socket := docker.FindSocket(os.Getenv("DOCKER_HOST"), home, docker.IsSocket)
-	if socket == "" {
+	sockets := docker.FindSockets(os.Getenv, home, docker.IsSocket)
+	if len(sockets) == 0 {
 		unavailable("no Docker socket")
 	}
-	if _, err := docker.NewClient(socket).ListContainers(context.Background()); err != nil {
-		unavailable(fmt.Sprintf("Docker daemon not reachable: %v", err))
+	// Like portwhy, take the first daemon that answers.
+	var socket string
+	var failures []error
+	for _, candidate := range sockets {
+		if _, err := docker.NewClient(candidate).ListContainers(context.Background()); err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		socket = candidate
+		break
+	}
+	if socket == "" {
+		unavailable(fmt.Sprintf("Docker daemon not reachable: %v", errors.Join(failures...)))
 	}
 	if _, err := exec.LookPath("docker"); err != nil {
 		unavailable("the docker CLI is not installed")

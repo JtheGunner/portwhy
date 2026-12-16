@@ -431,6 +431,67 @@ func TestTerminator_PropagatesError(t *testing.T) {
 	}
 }
 
+func TestDetector_TriesNextDaemonWhenOneDoesNotAnswer(t *testing.T) {
+	dead := &fakeAPI{listErr: errors.New("connection refused")}
+	alive := &fakeAPI{containers: fixtureContainers(t), inspect: fixtureInspect(t)}
+
+	got, ok := New(dead, alive).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
+
+	if !ok {
+		t.Fatal("Detect() did not match through the second daemon")
+	}
+	if err := got.Terminator.Terminate(context.Background()); err != nil {
+		t.Fatalf("Terminate error: %v", err)
+	}
+	if len(alive.stoppedIDs) != 1 || len(dead.stoppedIDs) != 0 || len(dead.inspectIDs) != 0 {
+		t.Errorf("wrong daemon used: alive stopped %v, dead stopped %v, inspected %v", alive.stoppedIDs, dead.stoppedIDs, dead.inspectIDs)
+	}
+}
+
+func TestDetector_FirstAnsweringDaemonWins(t *testing.T) {
+	first := &fakeAPI{containers: publishing("0.0.0.0")}
+	second := &fakeAPI{containers: fixtureContainers(t)}
+
+	_, ok := New(first, second).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
+
+	if ok {
+		t.Error("Detect() used the containers of a lower-priority daemon")
+	}
+}
+
+func TestDetector_HangingDaemonsAreAskedAtOnce(t *testing.T) {
+	release := make(chan struct{})
+	first := startDaemon(t, httpBlock(release))
+	second := startDaemon(t, httpBlock(release))
+	answering := startDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(fixture(t, "containers.json"))
+	}))
+	t.Cleanup(func() { close(release) })
+	client := func(path string) API {
+		c := NewClient(path)
+		c.readTimeout = 500 * time.Millisecond
+		return c
+	}
+	d := New(client(first), client(second), client(answering))
+
+	start := time.Now()
+	_, ok := d.Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
+
+	if !ok {
+		t.Fatal("Detect() did not reach the answering daemon")
+	}
+	// One after the other the two hanging daemons would take 1 s.
+	if elapsed := time.Since(start); elapsed > 950*time.Millisecond {
+		t.Errorf("Detect() took %v, want about one read timeout", elapsed)
+	}
+}
+
+func TestDetector_NoDaemonNeverMatches(t *testing.T) {
+	if _, ok := New().Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil); ok {
+		t.Error("Detect() matched without any daemon")
+	}
+}
+
 // httpBlock returns a handler that never answers until release is closed.
 func httpBlock(release <-chan struct{}) http.Handler {
 	return http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release })

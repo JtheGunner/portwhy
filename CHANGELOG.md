@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - Development servers are named with their framework (Vite, Next.js, Django, Rails, `artisan serve`, `http.server`), project folder and Git branch. JSON output gains the `details` entries `Framework`, `Project` and `Branch`. The JSON `title` stays the process name.
 - The detail view shows the start time next to the uptime.
+- More Docker sockets are found: the current Docker context, the rootless socket, Docker Desktop for Linux, every Colima profile and Rancher Desktop.
 
 ### Changed
 - For a Docker container, the facts about the local process that holds the port are labelled `Host process`, `Host command`, `Host user`, `Host directory` and `Host started by`.
@@ -15,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `--dry-run` without `--kill` is an error.
 - `--kill` asks once when one process, container or service holds several of the ports, names them in the prompt and reports each port on its own.
 - `--kill` no longer asks for confirmation when stdout is redirected or piped, because the explanation is not on screen. Nothing is signalled and the exit code is `3`; `--yes` and `--dry-run` work as before.
+- Known port forwarding helpers of Docker and its VMs get a warning and are no longer offered for stopping; `--kill` exits with code `3` for them.
 
 ### Fixed
 - Docker, systemd and launchd explanations show the command line, user, working directory and parent chain, not only those of plain processes.
@@ -28,6 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - macOS: a process that sets its own title is shown by its program name, for example `php-fpm` instead of `php-fpm.conf)`.
 - With `--kill --force`, the explanation and the JSON `terminate.command` show the `kill -KILL` command that is run.
 - A failed `--kill` names the port only once in its status line.
+- A Docker socket that does not answer no longer hides the other sockets.
 
 ## [0.3.2] - 2026-12-16
 
