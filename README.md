@@ -106,11 +106,15 @@ $ portwhy 9000 3000
 
   ℹ  tcp 0.0.0.0
 
-     Process  php-fpm (PID 3884) +2 more
-     Uptime   3d 0h
-     Label    homebrew.mxcl.php@8.4
+     Process     php-fpm (PID 3884) +2 more
+     User        jeffry
+     Uptime      3d 0h (since 2026-11-09 08:30)
+     Started by  php-fpm ← launchd
+     Label       homebrew.mxcl.php@8.4
+     Command     /opt/homebrew/opt/php/sbin/php-fpm --nodaemonize
+     Directory   /opt/homebrew/var
 
-  →  Stop     brew services stop php@8.4
+  →  Stop        brew services stop php@8.4
 
   ⚠  Reachable from the network (bound to all interfaces).
 
@@ -118,6 +122,8 @@ $ portwhy 9000 3000
 
   ✓  free
 ```
+
+Whatever the source, the block shows the command line, user, working directory and parent chain (`Started by`) of the process, as far as they are readable, and the uptime with the start time in local time. For a Docker container, `Uptime` belongs to the container. The labels starting with `Host` (`Host process`, `Host command` and so on) describe the local process that holds the port and forwards it, for example `docker-proxy` or a VM helper, not a process inside the container.
 
 Several processes of one service on the same port (a master and its workers) share one block. On a terminal, lines fit the terminal width, capped at 100 columns, and a long command wraps over at most three lines. Piped output uses 78 columns and is never shortened. Use `--wide` to use the full terminal width and keep long values intact. Terminals without Unicode support (`TERM=dumb` or a non-UTF-8 locale) get plain ASCII symbols and lines.
 

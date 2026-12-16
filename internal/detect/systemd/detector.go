@@ -91,15 +91,14 @@ func (d *Detector) Detect(ctx context.Context, _ socket.Socket, p *proc.Process)
 	if role := holderRole(p.PID, props["MainPID"]); role != "" {
 		e.Details = append(e.Details, detect.Detail{Key: "Role", Value: role})
 	}
-	if !p.Started.IsZero() {
-		e.Details = append(e.Details, detect.Detail{Key: "Uptime", Value: detect.FormatUptime(d.now().Sub(p.Started))})
-	}
+	e.Details = append(e.Details, detect.UptimeDetails(p.Started, d.now())...)
 	if restart != "" && restart != "no" {
 		clean := textutil.Clean(restart)
 		e.Details = append(e.Details, detect.Detail{Key: "Restart", Value: clean})
 		e.Hints = append(e.Hints, fmt.Sprintf(
 			"Restart=%s: systemd restarts the process after a plain kill; stopping the unit keeps it down", clean))
 	}
+	e.Details = append(e.Details, detect.OwnerDetails(*p)...)
 	e.Hints = append(e.Hints, "systemctl stop ends the whole unit, including every process in it")
 	return e, true
 }

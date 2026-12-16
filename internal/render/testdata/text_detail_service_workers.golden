@@ -2,11 +2,15 @@
 
   ℹ  tcp 0.0.0.0
 
-     Process  php-fpm (PID 3884) +2 more
-     Uptime   3d 0h
-     Label    homebrew.mxcl.php@8.4
+     Process     php-fpm (PID 3884) +2 more
+     User        jeffry
+     Uptime      3d 0h (since 2026-11-09 08:30)
+     Started by  php-fpm ← launchd
+     Label       homebrew.mxcl.php@8.4
+     Command     php-fpm: pool www
+     Directory   /opt/homebrew/var
 
-  →  Stop     brew services stop php@8.4
+  →  Stop        brew services stop php@8.4
 
   ⚠  Reachable from the network (bound to all interfaces).
 
