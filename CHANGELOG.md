@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- macOS: process details are collected once per run instead of per socket, so the overview of a busy machine takes well under a second instead of many seconds.
+
 ### Fixed
 - `--kill` no longer reports a failure when several processes hold a port and stopping all of them frees it.
 - Shell completion no longer suggests flags after `--`.

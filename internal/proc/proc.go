@@ -43,6 +43,15 @@ type Namer interface {
 	Names(ctx context.Context, pids []int) map[int]string
 }
 
+// Snapshotter is implemented by readers for which one bulk query is far cheaper
+// than a Read per PID.
+type Snapshotter interface {
+	// Snapshot collects the data of pids now and returns a Reader that answers
+	// for them from it. The data ages: never verify a process with it before
+	// signalling.
+	Snapshot(ctx context.Context, pids []int) Reader
+}
+
 // Reader reads a process by PID.
 type Reader interface {
 	Read(ctx context.Context, pid int) (Process, error)
