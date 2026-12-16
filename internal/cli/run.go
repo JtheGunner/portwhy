@@ -191,7 +191,7 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 		for i, f := range r.Findings {
 			if i > 0 && !flags.DryRun && portIsFree(ctx, check, r.Port) {
 				// An earlier stop already freed the port; the remaining findings
-				// belong to processes that are gone. The stop line was printed.
+				// belong to processes that are gone.
 				break
 			}
 			if ctx.Err() != nil {
@@ -234,13 +234,17 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 				failed = true
 			}
 		}
-		if stillBusy == nil || freed {
+		// The port is checked even after a successful stop, because something
+		// may have taken it again since.
+		if stillBusy == nil {
 			continue
 		}
 		free := portIsFree(ctx, check, r.Port)
 		switch {
 		case ctx.Err() != nil:
 			return failed, true
+		case free && freed:
+			// Already reported as free.
 		case free:
 			line(render.KillStopped, r.Port, "")
 		default:

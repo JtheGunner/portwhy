@@ -920,3 +920,35 @@ func TestRun_KillTwoHoldersSecondDeclinedReportsStillBusy(t *testing.T) {
 		t.Errorf("exit = %d, want 3 and the still-busy error\nstderr: %s", code, stderr)
 	}
 }
+
+// respawnedSockets is free right after the first holder was stopped and taken
+// again from then on, as if a supervisor had restarted something.
+type respawnedSockets struct {
+	twoHolders
+	looks int
+}
+
+func (r *respawnedSockets) Sockets(ctx context.Context) ([]socket.Socket, error) {
+	if !r.stopped[42] {
+		return r.twoHolders.Sockets(ctx)
+	}
+	r.looks++
+	if r.looks == 1 {
+		return nil, nil
+	}
+	return []socket.Socket{listener(3000, 44)}, nil
+}
+
+func TestRun_KillTakenAgainAfterFirstStopExit3(t *testing.T) {
+	h := &respawnedSockets{twoHolders: twoHolders{stopped: map[int]bool{}}}
+	first := &fakeTerminator{describe: "a", onTerm: func() { h.stopped[42] = true }}
+	d, stderr := killDeps(nil, h)
+	// The second finding is explained from the sockets seen before any stop.
+	d.Detector = pidDetector{42: first, 43: &fakeTerminator{describe: "b"}}
+
+	got := Run(context.Background(), d, []string{"3000"}, Flags{Kill: true, Yes: true})
+
+	if got != 3 || !strings.Contains(stderr.String(), "still busy") {
+		t.Errorf("exit = %d, want 3 and the still-busy error\nstderr: %s", got, stderr)
+	}
+}

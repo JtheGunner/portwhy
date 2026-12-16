@@ -237,6 +237,26 @@ func TestE2E_ExplainsRealListener(t *testing.T) {
 	}
 }
 
+// udpUnused reports whether no socket at all, visible or not, holds port over
+// UDP. The bind on the wildcard address conflicts with every other one.
+func udpUnused(port int) bool {
+	c, err := net.ListenPacket("udp", ":"+strconv.Itoa(port))
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}
+
+// logHolders records what holds port, so that a failed kill can be explained.
+func logHolders(t *testing.T, port int) {
+	t.Helper()
+	stdout, stderr, code := portwhy(t, strconv.Itoa(port), "--json")
+	lsof, err := exec.Command("lsof", "-nP", "-i", ":"+strconv.Itoa(port)).CombinedOutput()
+	t.Logf("port %d, udp unused: %v\nportwhy (exit %d): %s%s\nlsof (%v): %s",
+		port, udpUnused(port), code, stdout, stderr, err, lsof)
+}
+
 // startSoleListener is startListener for the tests that stop whatever holds the
 // port. The system can hand out a number that another program uses, for example
 // over UDP, and --kill --yes would stop that program too.
@@ -244,7 +264,7 @@ func startSoleListener(t *testing.T) (port int, pid int) {
 	t.Helper()
 	for range 5 {
 		port, pid = startListener(t)
-		if stopsOnly(t, port, pid) {
+		if udpUnused(port) && stopsOnly(t, port, pid) {
 			return port, pid
 		}
 	}
@@ -288,12 +308,19 @@ func stopsOnly(t *testing.T, port int, pids ...int) bool {
 func TestE2E_KillPortHeldByTwoProcesses(t *testing.T) {
 	for range 5 {
 		port, tcpPID := startListener(t)
+		if !udpUnused(port) {
+			continue
+		}
 		udpPID, ok := startUDPHolder(t, port)
 		if !ok || !stopsOnly(t, port, tcpPID, udpPID) {
 			continue
 		}
 
-		_, stderr, code := portwhy(t, strconv.Itoa(port), "-k", "-y")
+		stdout, stderr, code := portwhy(t, strconv.Itoa(port), "-k", "-y")
+		if code != 0 {
+			t.Logf("stdout: %s", stdout)
+			logHolders(t, port)
+		}
 
 		if code != 0 || strings.Contains(stderr, "still busy") {
 			t.Errorf("exit code = %d, want 0 and no failure\nstderr: %s", code, stderr)
@@ -308,8 +335,10 @@ func TestE2E_KillPortHeldByTwoProcesses(t *testing.T) {
 
 func TestE2E_KillRealListener(t *testing.T) {
 	port, _ := startSoleListener(t)
-	_, stderr, code := portwhy(t, strconv.Itoa(port), "-k", "-y")
+	stdout, stderr, code := portwhy(t, strconv.Itoa(port), "-k", "-y")
 	if code != 0 {
+		t.Logf("stdout: %s", stdout)
+		logHolders(t, port)
 		t.Fatalf("exit code = %d, want 0\nstderr: %s", code, stderr)
 	}
 	deadline := time.Now().Add(5 * time.Second)
