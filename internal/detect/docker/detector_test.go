@@ -203,6 +203,54 @@ func TestDetector_DockerDesktop(t *testing.T) {
 	}
 }
 
+// Some setups (LAN exposure switched off, no admin rights, default Lima
+// forwarding) make the VM helper bind loopback although the container is
+// published on all interfaces. Taking the helper for a plain process would
+// offer to signal the Docker VM.
+func TestDetector_HelperOnLoopbackForWildcardPublication(t *testing.T) {
+	named := func(name string, cmdline ...string) *proc.Process {
+		return &proc.Process{PID: 700, Name: name, Cmdline: cmdline}
+	}
+	const mux = "/Users/dev/.colima/_lima/colima/ssh.sock [mux]"
+	wildcard := []string{"0.0.0.0", "::"}
+	tests := []struct {
+		name      string
+		published []string
+		addr      string
+		p         *proc.Process
+		match     bool
+	}{
+		{"Docker Desktop", wildcard, "127.0.0.1", named("com.docker.backend"), true},
+		{"Docker Desktop on IPv6 loopback", wildcard, "::1", named("com.docker.backend"), true},
+		// Linux truncates the process name to 15 characters.
+		{"truncated name", wildcard, "127.0.0.1", named("com.docker.back", "/opt/docker-desktop/bin/com.docker.backend"), true},
+		{"VPNKit", wildcard, "127.0.0.1", named("com.docker.vpnkit"), true},
+		{"OrbStack", wildcard, "127.0.0.1", named("OrbStack Helper"), true},
+		{"Lima", wildcard, "127.0.0.1", named("limactl"), true},
+		{"Lima ssh mux on macOS", wildcard, "127.0.0.1", named("ssh.sock [mux]", "ssh: "+mux), true},
+		{"Lima ssh mux on Linux", wildcard, "127.0.0.1", named("ssh", "ssh: /home/dev/.lima/default/ssh.sock [mux]"), true},
+		{"Rancher Desktop ssh mux", wildcard, "127.0.0.1", named("ssh", "ssh: /Users/dev/Library/Application Support/rancher-desktop/lima/0/ssh.sock [mux]"), true},
+
+		{"local server", wildcard, "127.0.0.1", named("postgres", "postgres", "-D", "/var/lib/postgres"), false},
+		{"own ssh tunnel", wildcard, "127.0.0.1", named("ssh", "ssh", "-L", "5432:db:5432", "lima-host"), false},
+		{"own ssh mux", wildcard, "127.0.0.1", named("ssh", "ssh: /Users/dev/.ssh/cm-db [mux]"), false},
+		{"owner not visible", wildcard, "127.0.0.1", nil, false},
+		{"helper on a network address", wildcard, "192.168.1.10", named("com.docker.backend"), false},
+		{"helper on another address than the specific publication", []string{"127.0.0.2"}, "127.0.0.1", named("com.docker.backend"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			api := &fakeAPI{containers: publishing(tt.published...)}
+
+			_, ok := newTestDetector(api).Detect(context.Background(), listener(5432, socket.TCP, tt.addr), tt.p)
+
+			if ok != tt.match {
+				t.Errorf("Detect() ok = %v, want %v (published %q, socket %s)", ok, tt.match, tt.published, tt.addr)
+			}
+		})
+	}
+}
+
 func TestDetector_ExplanationDetails(t *testing.T) {
 	api := &fakeAPI{containers: fixtureContainers(t), inspect: fixtureInspect(t)}
 
