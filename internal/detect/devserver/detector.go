@@ -49,6 +49,9 @@ func (d detector) Detect(ctx context.Context, s socket.Socket, p *proc.Process) 
 	if !ok || (m.needsRailsMarkers && !d.isRailsApp(p.Cwd)) {
 		return nil, false
 	}
+	if m.projectRouter != "" && !d.isArtisanRouter(p.Cwd, m.projectRouter) {
+		return nil, false
+	}
 	e, ok := d.process.Detect(ctx, s, p)
 	if !ok {
 		return nil, false

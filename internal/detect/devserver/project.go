@@ -38,6 +38,20 @@ func (d detector) projectDir(cwd string, m match) (dir string, inRepository bool
 	return cwd, false
 }
 
+// isArtisanRouter reports whether router is the server.php of the Laravel
+// application whose public/ folder is cwd.
+func (d detector) isArtisanRouter(cwd, router string) bool {
+	if !filepath.IsAbs(cwd) || filepath.Base(cwd) != "public" {
+		return false
+	}
+	app := filepath.Dir(cwd)
+	if filepath.Clean(router) != filepath.Join(app, "server.php") {
+		return false
+	}
+	info, err := d.files.Stat(filepath.Join(app, "artisan"))
+	return err == nil && info.Mode().IsRegular()
+}
+
 // isRailsApp reports whether dir holds the files of a Rails application.
 func (d detector) isRailsApp(dir string) bool {
 	if !filepath.IsAbs(dir) {

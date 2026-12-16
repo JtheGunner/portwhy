@@ -16,6 +16,9 @@ type match struct {
 	// servesFromPublic marks a server that runs in the public/ folder of its
 	// project.
 	servesFromPublic bool
+	// projectRouter is the router script of a PHP built-in server that only
+	// means Laravel when it belongs to the application being served.
+	projectRouter string
 }
 
 const laravelRouter = "/laravel/framework/src/Illuminate/Foundation/resources/server.php"
@@ -175,6 +178,11 @@ func matchPHP(args []string) (match, bool) {
 		// Laravel names the router relative to its Console folder, which
 		// path.Clean resolves.
 		if strings.HasSuffix(router, laravelRouter) {
+			return laravel, true
+		}
+		// Laravel prefers a server.php in the application folder.
+		if path.IsAbs(router) && path.Base(router) == "server.php" {
+			laravel.projectRouter = router
 			return laravel, true
 		}
 		return match{}, false

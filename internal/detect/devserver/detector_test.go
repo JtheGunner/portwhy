@@ -246,3 +246,28 @@ func TestOSFileSystem_ReadsOnlySmallRegularFiles(t *testing.T) {
 		}
 	}
 }
+
+// Laravel uses server.php from the application folder when there is one.
+func TestDetect_ArtisanChildWithTheProjectsOwnRouter(t *testing.T) {
+	app := mapFS{"srv/shop/artisan": file(""), "srv/shop/server.php": file("")}
+	child := func(router string) []string { return []string{"php", "-S", "127.0.0.1:8000", router} }
+
+	if e, ok := detectIn(t, app, "/srv/shop/public", child("/srv/shop/server.php")...); !ok || e.Title != `Laravel "shop"` {
+		t.Errorf("own router: %+v, %v", e, ok)
+	}
+
+	tests := map[string]struct {
+		files       mapFS
+		cwd, router string
+	}{
+		"no artisan":                   {mapFS{"srv/shop/server.php": file("")}, "/srv/shop/public", "/srv/shop/server.php"},
+		"not served from public":       {app, "/srv/shop", "/srv/shop/server.php"},
+		"router of another folder":     {app, "/srv/shop/public", "/srv/other/server.php"},
+		"another script as the router": {app, "/srv/shop/public", "/srv/shop/router.php"},
+	}
+	for name, tt := range tests {
+		if e, ok := detectIn(t, tt.files, tt.cwd, child(tt.router)...); ok {
+			t.Errorf("%s: detected as %q", name, e.Title)
+		}
+	}
+}

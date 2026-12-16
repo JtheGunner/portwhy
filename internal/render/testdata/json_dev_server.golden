@@ -22,7 +22,7 @@
             "ancestors": []
           },
           "source": "process",
-          "title": "Vite \"shop\"",
+          "title": "node",
           "details": [
             {
               "key": "Command",

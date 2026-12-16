@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
-- Development servers are named with their framework (Vite, Next.js, Django, Rails, `artisan serve`, `http.server`), project folder and Git branch. JSON output gains the `details` entries `Framework`, `Project` and `Branch`, and the `title` of such a finding names the framework and project.
+- Development servers are named with their framework (Vite, Next.js, Django, Rails, `artisan serve`, `http.server`), project folder and Git branch. JSON output gains the `details` entries `Framework`, `Project` and `Branch`. The JSON `title` stays the process name.
 - The detail view shows the start time next to the uptime.
 
 ### Changed
