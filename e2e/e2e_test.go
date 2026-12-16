@@ -40,6 +40,15 @@ func TestMain(m *testing.M) {
 		runUnit(port)
 		return
 	}
+	// The worker inherits the master's environment, so it is checked first.
+	if os.Getenv(workerEnv) != "" {
+		runWorker()
+		return
+	}
+	if os.Getenv(masterEnv) != "" {
+		runMaster()
+		return
+	}
 	if port := os.Getenv(udpEnv); port != "" {
 		runUDPHolder(port)
 		return
