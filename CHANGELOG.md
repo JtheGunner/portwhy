@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- `--kill` no longer asks for confirmation when stdout is redirected or piped, because the explanation is not on screen. Nothing is signalled and the exit code is `3`; `--yes` and `--dry-run` work as before.
+
 ### Fixed
 - `--kill` no longer reports a failure when several processes hold a port and stopping all of them frees it.
 - Shell completion no longer suggests flags after `--`.

@@ -356,6 +356,8 @@ func (f *freeingSockets) Sockets(context.Context) ([]socket.Socket, error) {
 
 func killDeps(t kill.Terminator, c socket.Collector) (Deps, *bytes.Buffer) {
 	d, _, stderr := testDeps(fakeSockets{})
+	// Prompts need the explanation on screen.
+	d.IsTTY = true
 	d.Sockets = c
 	d.Detector = fixedDetector{t}
 	return d, stderr
@@ -823,18 +825,55 @@ func TestRun_KillNeedsStderrTTYForPrompt(t *testing.T) {
 	}
 }
 
-func TestRun_KillPromptDoesNotNeedStdoutTTY(t *testing.T) {
-	c := &freeingSockets{}
-	ft := &fakeTerminator{describe: "x", onTerm: func() { c.freed = true }}
-	d, _ := killDeps(ft, c)
+// With stdout redirected the explanation is not on screen, so nobody is asked
+// to confirm blindly.
+func TestRun_KillDoesNotPromptWhenStdoutIsRedirected(t *testing.T) {
+	ft := &fakeTerminator{describe: "x"}
+	d, stderr := killDeps(ft, &freeingSockets{})
 	d.IsTTY, d.StdinIsTTY, d.StderrIsTTY = false, true, true
 	d.Stdin = strings.NewReader("y\n")
 
-	if got := Run(context.Background(), d, []string{"3000"}, Flags{Kill: true}); got != 0 {
-		t.Errorf("exit = %d, want 0", got)
+	got := Run(context.Background(), d, []string{"3000"}, Flags{Kill: true})
+
+	if got != 3 {
+		t.Errorf("exit = %d, want 3", got)
 	}
-	if ft.calls != 1 {
-		t.Errorf("Terminate calls = %d, want 1", ft.calls)
+	if ft.calls != 0 {
+		t.Errorf("Terminate calls = %d, want 0", ft.calls)
+	}
+	if strings.Contains(stderr.String(), "[y/N]") {
+		t.Errorf("stderr = %q, want no prompt", stderr.String())
+	}
+	const want = "Port 3000: stdout is redirected so the explanation is not on screen; run without redirection or use --yes"
+	if !strings.Contains(stderr.String(), want) {
+		t.Errorf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
+func TestRun_KillYesAndDryRunIgnoreRedirectedStdout(t *testing.T) {
+	for name, tc := range map[string]struct {
+		flags Flags
+		calls int
+	}{
+		"yes":     {Flags{Kill: true, Yes: true}, 1},
+		"dry run": {Flags{Kill: true, DryRun: true}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &freeingSockets{}
+			ft := &fakeTerminator{describe: "x", onTerm: func() { c.freed = true }}
+			d, stderr := killDeps(ft, c)
+			d.IsTTY, d.StdinIsTTY, d.StderrIsTTY = false, true, true
+
+			if got := Run(context.Background(), d, []string{"3000"}, tc.flags); got != 0 {
+				t.Errorf("exit = %d, want 0", got)
+			}
+			if ft.calls != tc.calls {
+				t.Errorf("Terminate calls = %d, want %d", ft.calls, tc.calls)
+			}
+			if strings.Contains(stderr.String(), "redirected") {
+				t.Errorf("stderr = %q, want no redirection hint", stderr.String())
+			}
+		})
 	}
 }
 

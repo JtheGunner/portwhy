@@ -29,6 +29,8 @@ const (
 
 const interruptedMessage = "portwhy: interrupted; no further signals sent"
 
+const stdoutRedirectedDetail = "stdout is redirected so the explanation is not on screen; run without redirection or use --yes"
+
 // Flags are the command line options.
 type Flags struct {
 	JSON bool
@@ -151,11 +153,14 @@ func dropUnknown(reports []report.PortReport, args []string) ([]report.PortRepor
 // cancelled (Ctrl-C) nothing further is asked or stopped, and interrupted is
 // true.
 func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Flags) (failed, interrupted bool) {
+	// A prompt without the explanation on screen would be confirmed blindly.
+	promptable := d.StdinIsTTY && d.StderrIsTTY
+	explanationHidden := promptable && !d.IsTTY
 	opts := kill.Options{
 		Yes:         flags.Yes,
 		Force:       flags.Force,
 		DryRun:      flags.DryRun,
-		Interactive: d.StdinIsTTY && d.StderrIsTTY,
+		Interactive: promptable && !explanationHidden,
 		In:          d.Stdin,
 		Out:         d.Stderr,
 	}
@@ -227,6 +232,9 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 				}
 			case errors.Is(err, kill.ErrDeclined):
 				line(render.KillDeclined, r.Port, "")
+			case errors.Is(err, kill.ErrNotInteractive) && explanationHidden:
+				line(render.KillFailed, r.Port, stdoutRedirectedDetail)
+				failed = true
 			case errors.Is(err, kill.ErrStillBusy) && len(r.Findings) > 1:
 				stillBusy = err
 			default:

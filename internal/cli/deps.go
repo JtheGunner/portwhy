@@ -27,7 +27,8 @@ type Deps struct {
 	Stderr   io.Writer
 	Stdin    io.Reader
 	// IsTTY reports whether Stdout is a terminal; StdinIsTTY the same for
-	// Stdin. Prompts need both.
+	// Stdin. Prompts need both and StderrIsTTY: the prompt goes to Stderr,
+	// the explanation it asks about to Stdout.
 	IsTTY      bool
 	StdinIsTTY bool
 	// StderrIsTTY reports whether Stderr is a terminal; the --kill status
