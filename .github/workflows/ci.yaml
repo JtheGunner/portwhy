@@ -11,7 +11,9 @@ permissions:
 jobs:
   test:
     name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    # macOS runs on the self-hosted runner. Fork and Dependabot pull requests stay
+    # GitHub-hosted, so their code never reaches that machine.
+    runs-on: ${{ matrix.os == 'macos-latest' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","macOS","ARM64"]') || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -21,6 +23,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          cache: ${{ runner.environment == 'github-hosted' || runner.os != 'macOS' }}
       - name: Vet
         run: go vet ./...
       - name: Build
