@@ -159,8 +159,11 @@ portwhy --plain | awk -F'\t' '$5 == "docker" { print $1 }'
 | `1` | all requested ports are free |
 | `2` | error (invalid input, unreadable data, unsupported OS) |
 | `3` | a kill failed |
+| `130` | `--kill` was interrupted with Ctrl-C |
 
-When several apply, the precedence is `2` > `3` > `0` > `1`.
+When several apply, the precedence is `130` > `2` > `3` > `0` > `1`.
+
+After Ctrl-C during `--kill`, portwhy prints `portwhy: interrupted; no further signals sent` on stderr. Ports finished before keep their status lines and the `Result` box.
 
 ---
 
@@ -173,6 +176,7 @@ When several apply, the precedence is `2` > `3` > `0` > `1`.
 - portwhy never stops PID 1 or itself, re-checks the process start time before signalling (PID reuse), and verifies afterwards that the port is free.
 - A process owned by another user is reported with a `sudo` hint. portwhy never escalates silently.
 - A port held by a process that portwhy cannot see is never reported as free.
+- Ctrl-C ends `--kill` immediately, also at a prompt: nothing more is asked or signalled. A signal already sent is not undone.
 - Hints warn when the cause will come back, for example a Docker restart policy or a systemd `Restart=` setting. A systemd explanation says whether the port holder is the main process of the unit and warns that `systemctl stop` ends the whole unit.
 
 ---

@@ -121,7 +121,7 @@ func (t *processTerminator) Terminate(ctx context.Context) error {
 		if !t.opts.Interactive {
 			return fmt.Errorf("PID %d: %w", t.target.PID, ErrNotInteractive)
 		}
-		ok, err := confirm(t.opts.In, t.opts.Out, "Process still running — send SIGKILL? [y/N] ")
+		ok, err := confirm(ctx, t.opts.In, t.opts.Out, "Process still running — send SIGKILL? [y/N] ")
 		if err != nil {
 			return err
 		}
@@ -149,6 +149,10 @@ func ignoreGone(err error) error {
 // exit. It wraps errStillRunning when the process survives.
 func (t *processTerminator) sendAndWait(ctx context.Context, s syscall.Signal) error {
 	pid := t.target.PID
+	// Nothing is signalled once the user has interrupted.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := t.sig.Signal(pid, s); err != nil {
 		switch {
 		case errors.Is(err, syscall.ESRCH):
