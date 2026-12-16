@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- `--kill` asks once when one process, container or service holds several of the ports, names them in the prompt and reports each port on its own.
+
 ### Fixed
 - `--kill` no longer reports a failure when several processes hold a port and stopping all of them frees it.
 - Shell completion no longer suggests flags after `--`.

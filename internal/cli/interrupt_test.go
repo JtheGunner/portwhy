@@ -44,6 +44,12 @@ func (s portsSockets) Sockets(context.Context) ([]socket.Socket, error) {
 	return out, nil
 }
 
+// separateCauses gives port 3000 (PID 42) and port 3001 (PID 43) a cause of
+// their own.
+func separateCauses(d *Deps, first, second *fakeTerminator) {
+	d.Detector = pidDetector{42: first, 43: second}
+}
+
 const wantInterrupted = "portwhy: interrupted; no further signals sent\n"
 
 func assertInterrupted(t *testing.T, exit int, stderr string) {
@@ -66,6 +72,7 @@ func TestRun_KillInterruptedAtPromptEndsThePortLoop(t *testing.T) {
 	defer cancel()
 	ft := &fakeTerminator{describe: "stop it"}
 	d, stderr := killDeps(ft, portsSockets{ports: []uint16{3000, 3001}})
+	separateCauses(&d, ft, &fakeTerminator{describe: "stop the other"})
 	d.StdinIsTTY, d.StderrIsTTY = true, true
 	d.Stdin = interruptedInput{answers: strings.NewReader(""), cancel: cancel}
 
@@ -92,6 +99,7 @@ func TestRun_KillInterruptedKeepsResultOfFinishedPorts(t *testing.T) {
 	sockets := portsSockets{ports: []uint16{3000, 3001}, freed: map[uint16]bool{}}
 	ft := &fakeTerminator{describe: "stop it", onTerm: func() { sockets.freed[3000] = true }}
 	d, stderr := killDeps(ft, sockets)
+	separateCauses(&d, ft, &fakeTerminator{describe: "stop the other"})
 	d.StdinIsTTY, d.StderrIsTTY = true, true
 	d.Stdin = interruptedInput{answers: strings.NewReader("y\n"), cancel: cancel}
 
@@ -122,6 +130,7 @@ func TestRun_KillInterruptedWhileStopping(t *testing.T) {
 				cancel()
 			}}
 			d, stderr := killDeps(ft, sockets)
+			separateCauses(&d, ft, &fakeTerminator{describe: "stop the other"})
 
 			got := Run(ctx, d, []string{"3000", "3001"}, Flags{Kill: true, Yes: true})
 
@@ -136,13 +145,10 @@ func TestRun_KillInterruptedWhileStopping(t *testing.T) {
 func TestRun_KillInterruptedTakesPrecedenceOverFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	ft := &fakeTerminator{describe: "stop it", err: errors.New("boom")}
-	ft.onTerm = func() {
-		if ft.calls == 2 {
-			cancel()
-		}
-	}
-	d, stderr := killDeps(ft, portsSockets{ports: []uint16{3000, 3001}})
+	first := &fakeTerminator{describe: "stop it", err: errors.New("boom")}
+	second := &fakeTerminator{describe: "stop the other", err: errors.New("boom"), onTerm: cancel}
+	d, stderr := killDeps(first, portsSockets{ports: []uint16{3000, 3001}})
+	separateCauses(&d, first, second)
 
 	got := Run(ctx, d, []string{"3000", "3001"}, Flags{Kill: true, Yes: true})
 
