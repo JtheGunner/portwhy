@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-16
+
 ### Changed
 - Shell completion suggests busy ports with their process names, and Tab on an empty word also lists the flags.
 
@@ -78,7 +80,8 @@ First release.
 - Shell completion for bash, zsh and fish via `portwhy completion <shell>`.
 - Pre-built binaries for macOS and Linux on amd64 and arm64, and a Homebrew tap (`JtheGunner/tap`).
 
-[Unreleased]: https://github.com/JtheGunner/portwhy/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/JtheGunner/portwhy/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/JtheGunner/portwhy/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/JtheGunner/portwhy/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/JtheGunner/portwhy/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/JtheGunner/portwhy/compare/v0.1.0...v0.2.0
