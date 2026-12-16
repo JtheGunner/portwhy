@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"strings"
 	"testing"
@@ -847,5 +848,75 @@ func TestRun_KillDryRunInvisibleOwnerIsAHintNotAFailure(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "not visible") {
 		t.Errorf("stderr = %q, want a hint about the invisible owner", stderr.String())
+	}
+}
+
+// twoHolders is port 3000 held by two processes, over TCP by 42 and over UDP
+// by 43, until each is stopped.
+type twoHolders struct{ stopped map[int]bool }
+
+func (h twoHolders) Sockets(context.Context) ([]socket.Socket, error) {
+	udp := listener(3000, 43)
+	udp.Protocol = socket.UDP
+	var sockets []socket.Socket
+	for _, s := range []socket.Socket{listener(3000, 42), udp} {
+		if !h.stopped[s.PID] {
+			sockets = append(sockets, s)
+		}
+	}
+	return sockets, nil
+}
+
+// pidDetector explains a socket with the terminator of its process.
+type pidDetector map[int]kill.Terminator
+
+func (p pidDetector) Detect(_ context.Context, s socket.Socket, _ *proc.Process) (*detect.Explanation, bool) {
+	return &detect.Explanation{Source: detect.SourceProcess, Title: "node", Terminator: p[s.PID]}, true
+}
+
+// runTwoHolders runs a kill on a port with two holders. A holder whose stop
+// does not work stays on the port.
+func runTwoHolders(firstWorks, secondWorks bool, input string) (code int, stderr string) {
+	h := twoHolders{stopped: map[int]bool{}}
+	terminator := func(pid int, works bool) *fakeTerminator {
+		return &fakeTerminator{describe: fmt.Sprintf("kill -TERM %d", pid), onTerm: func() { h.stopped[pid] = works }}
+	}
+	d, out := killDeps(nil, h)
+	d.Detector = pidDetector{42: terminator(42, firstWorks), 43: terminator(43, secondWorks)}
+	flags := Flags{Kill: true, Yes: input == ""}
+	if input != "" {
+		d.StdinIsTTY, d.StderrIsTTY = true, true
+		d.Stdin = strings.NewReader(input)
+	}
+	code = Run(context.Background(), d, []string{"3000"}, flags)
+	return code, out.String()
+}
+
+func TestRun_KillTwoHoldersJudgesThePortAfterTheLast(t *testing.T) {
+	code, stderr := runTwoHolders(true, true, "")
+
+	if code != 0 {
+		t.Errorf("exit = %d, want 0\nstderr: %s", code, stderr)
+	}
+	if strings.Contains(stderr, "still busy") || strings.Count(stderr, "is free") != 1 {
+		t.Errorf("stderr = %q, want the port reported free once and no failure", stderr)
+	}
+}
+
+func TestRun_KillTwoHoldersStillBusyExit3(t *testing.T) {
+	for name, works := range map[string][2]bool{"first stays": {false, true}, "second stays": {true, false}} {
+		code, stderr := runTwoHolders(works[0], works[1], "")
+
+		if code != 3 || !strings.Contains(stderr, "still busy") || strings.Contains(stderr, "is free") {
+			t.Errorf("%s: exit = %d, want 3 and only the still-busy error\nstderr: %s", name, code, stderr)
+		}
+	}
+}
+
+func TestRun_KillTwoHoldersSecondDeclinedReportsStillBusy(t *testing.T) {
+	code, stderr := runTwoHolders(true, true, "y\nn\n")
+
+	if code != 3 || !strings.Contains(stderr, "still busy") {
+		t.Errorf("exit = %d, want 3 and the still-busy error\nstderr: %s", code, stderr)
 	}
 }
