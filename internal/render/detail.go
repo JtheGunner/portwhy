@@ -25,19 +25,28 @@ const (
 	// labelGapWidth separates a label from its value.
 	labelGapWidth = 2
 
-	labelProcess = "Process"
-	labelStop    = "Stop"
-	labelCommand = "Command"
-	labelCwd     = "Cwd"
+	labelProcess     = "Process"
+	labelHostProcess = "Host process"
+	labelStop        = "Stop"
+	labelCommand     = "Command"
+	labelHostCommand = "Host command"
+	labelCwd         = "Cwd"
+	labelHostCwd     = "Host cwd"
+	labelUptime      = "Uptime"
+	labelSince       = "Since"
 )
 
 // labelOrder ranks the labels that have a fixed place in a block. Everything
 // else keeps the order the detector gave it and sits between "Started by" and
-// the command.
-var labelOrder = map[string]int{labelProcess: 0, "User": 1, "Uptime": 2, "Started by": 3, labelCommand: 5, labelCwd: 6}
+// the command. The facts about a Docker container's local host process come
+// last, apart from those of the container.
+var labelOrder = map[string]int{
+	labelProcess: 0, "User": 1, labelUptime: 2, "Started by": 3, labelCommand: 5, labelCwd: 6,
+	labelHostProcess: 7, "Host user": 8, "Host started by": 9, labelHostCommand: 10, labelHostCwd: 11,
+}
 
 // displayLabels renames detector keys for the screen.
-var displayLabels = map[string]string{labelCwd: "Directory"}
+var displayLabels = map[string]string{labelCwd: "Directory", labelHostCwd: "Host directory"}
 
 // fact is one "Label  value" line of a block before it is wrapped.
 type fact struct {
@@ -59,6 +68,7 @@ type blockKey struct {
 	addr   netip.Addr
 	source detect.Source
 	title  string
+	named  bool
 }
 
 // textLimit is the width long values are shortened or wrapped to; 0 means
@@ -88,25 +98,31 @@ func writeDetail(b *strings.Builder, r report.PortReport, opts Options) {
 		return
 	}
 
+	// Blocks follow the order in which --kill stops: a master's block comes
+	// before the blocks of the processes it started.
 	var order []blockKey
 	blocks := map[blockKey][]report.Finding{}
-	for _, f := range r.Findings {
-		k := blockKey{f.Socket.Port, f.Socket.Protocol, f.Socket.Addr, f.Explanation.Source, f.Explanation.Title}
+	for _, f := range report.ParentsFirst(r.Findings) {
+		k := blockKey{f.Socket.Port, f.Socket.Protocol, f.Socket.Addr, f.Explanation.Source, f.Explanation.Title, f.Explanation.TitleNamesCause}
 		if _, ok := blocks[k]; !ok {
 			order = append(order, k)
 		}
 		blocks[k] = append(blocks[k], f)
 	}
 	for _, k := range order {
-		writeBlock(b, blocks[k], opts)
+		writeBlock(b, blocks[k], r.Findings, opts)
 	}
 }
 
-func writeBlock(b *strings.Builder, findings []report.Finding, opts Options) {
+// writeBlock writes the block of findings; portFindings are all findings of
+// the port, which decide what may be stopped.
+func writeBlock(b *strings.Builder, findings, portFindings []report.Finding, opts Options) {
 	g, c := opts.glyphs(), opts.Colors
 	limit := textLimit(opts)
 	findings = slices.Clone(findings)
 	slices.SortStableFunc(findings, func(x, y report.Finding) int { return cmp.Compare(pidOf(x), pidOf(y)) })
+	// The block is named after the master, not after its lowest PID.
+	findings = report.ParentsFirst(findings)
 	primary := findings[0]
 
 	title := fmt.Sprintf(":%d %s %s", primary.Socket.Port, g.Dot, headline(primary))
@@ -117,7 +133,7 @@ func writeBlock(b *strings.Builder, findings []report.Finding, opts Options) {
 	groups := [][]string{{gutter(statusInfo, scope, g, c)}}
 
 	facts := blockFacts(findings)
-	stops := stopCommands(findings)
+	stops := stopCommands(findings, portFindings)
 	labelWidth := utf8.RuneCountInString(labelStop)
 	for _, f := range facts {
 		labelWidth = max(labelWidth, utf8.RuneCountInString(f.label))
@@ -176,7 +192,7 @@ func factLines(f fact, width int, g Glyphs) []string {
 	if width <= 0 {
 		return []string{f.value}
 	}
-	if f.label != displayLabel(labelCommand) {
+	if f.label != labelCommand && f.label != labelHostCommand {
 		return []string{fitWith(f.value, width, g.Ellipsis)}
 	}
 	lines := wrapWords(f.value, width)
@@ -227,7 +243,7 @@ func pidOf(f report.Finding) int {
 func headline(f report.Finding) string {
 	title := textutil.Clean(f.Explanation.Title)
 	switch {
-	case f.Explanation.Source != detect.SourceProcess && title != "":
+	case (f.Explanation.Source != detect.SourceProcess || f.Explanation.TitleNamesCause) && title != "":
 		return title
 	case f.Process != nil:
 		return fmt.Sprintf("%s (PID %d)", textutil.Clean(f.Process.Name), f.Process.PID)
@@ -238,26 +254,42 @@ func headline(f report.Finding) string {
 	}
 }
 
-// blockFacts builds the label rows of a block from its findings (lowest PID
+// blockFacts builds the label rows of a block from its findings (top holder
 // first): the owner, then the detector details in a fixed order.
 func blockFacts(findings []report.Finding) []fact {
 	primary := findings[0]
 	var facts []fact
 
-	if p := primary.Process; p != nil && (primary.Explanation.Source != detect.SourceProcess || len(findings) > 1) {
+	titled := primary.Explanation.Source != detect.SourceProcess || primary.Explanation.TitleNamesCause
+	if p := primary.Process; p != nil && (titled || len(findings) > 1) {
 		value := fmt.Sprintf("%s (PID %d)", textutil.Clean(p.Name), p.PID)
 		if n := len(findings) - 1; n > 0 {
 			value += fmt.Sprintf(" +%d more", n)
 		}
-		facts = append(facts, fact{labelProcess, value})
+		label := labelProcess
+		if primary.Explanation.Source == detect.SourceDocker {
+			label = labelHostProcess
+		}
+		facts = append(facts, fact{label, value})
 	}
+	since := ""
 	for _, d := range primary.Explanation.Details {
 		key, value := textutil.Clean(d.Key), textutil.Clean(d.Value)
 		// The block states the owner itself.
 		if key == labelProcess {
 			continue
 		}
+		// The start time shares the line of the uptime.
+		if key == labelSince {
+			since = value
+			continue
+		}
 		facts = append(facts, fact{key, value})
+	}
+	for i := range facts {
+		if facts[i].label == labelUptime && since != "" {
+			facts[i].value += fmt.Sprintf(" (since %s)", since)
+		}
 	}
 	slices.SortStableFunc(facts, func(a, b fact) int { return cmp.Compare(rankOf(a.label), rankOf(b.label)) })
 	for i := range facts {
@@ -275,11 +307,13 @@ func rankOf(label string) int {
 	return 4
 }
 
-// stopCommands lists each distinct way to stop the block once.
-func stopCommands(findings []report.Finding) []string {
+// stopCommands lists each distinct way to stop the block once. A holder started
+// by another holder of the port is left out, because stopping that one comes
+// first, and so is a blocked one, because stopping it would not free the port.
+func stopCommands(findings, portFindings []report.Finding) []string {
 	var stops []string
 	for _, f := range findings {
-		if t := f.Explanation.Terminator; t != nil {
+		if t := f.Explanation.Terminator; t != nil && f.Blocked == "" && !report.StartedByHolder(f, portFindings) {
 			if s := textutil.Clean(t.Describe()); !slices.Contains(stops, s) {
 				stops = append(stops, s)
 			}

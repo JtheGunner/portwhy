@@ -7,6 +7,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/JtheGunner/portwhy/internal/detect"
+	"github.com/JtheGunner/portwhy/internal/detect/devserver"
 	"github.com/JtheGunner/portwhy/internal/detect/docker"
 	"github.com/JtheGunner/portwhy/internal/proc"
 	"github.com/JtheGunner/portwhy/internal/socket"
@@ -27,7 +28,8 @@ type Deps struct {
 	Stderr   io.Writer
 	Stdin    io.Reader
 	// IsTTY reports whether Stdout is a terminal; StdinIsTTY the same for
-	// Stdin. Prompts need both.
+	// Stdin. Prompts need both and StderrIsTTY: the prompt goes to Stderr,
+	// the explanation it asks about to Stdout.
 	IsTTY      bool
 	StdinIsTTY bool
 	// StderrIsTTY reports whether Stderr is a terminal; the --kill status
@@ -58,23 +60,27 @@ func terminalWidth(f *os.File) int {
 }
 
 // newDetector builds the detector chain for the daemon sockets on this
-// machine, the platform detectors and the fallback.
+// machine, the platform detectors, development servers and the fallback.
 func newDetector(fallback detect.Detector, platform ...detect.Detector) detect.Detector {
-	// A missing home directory only drops the per-user socket candidates.
+	// A missing home directory drops the per-user socket candidates and lets a
+	// repository in home count as a project.
 	home, _ := os.UserHomeDir()
 	var daemons []docker.API
 	for _, path := range docker.FindSockets(os.Getenv, home, docker.IsSocket) {
 		daemons = append(daemons, docker.NewClient(path))
 	}
-	return chainDetectors(daemons, fallback, platform...)
+	return chainDetectors(daemons, home, fallback, platform...)
 }
 
 // chainDetectors orders the detectors: Docker first, because under Docker
 // Desktop, Colima and OrbStack the listening process is a VM helper that says
 // nothing about the container; then the guard that keeps such a helper from
-// being stopped; then the platform detectors and the fallback.
-func chainDetectors(daemons []docker.API, fallback detect.Detector, platform ...detect.Detector) detect.Detector {
+// being stopped; then the platform detectors, development servers and the
+// fallback.
+func chainDetectors(daemons []docker.API, home string, fallback detect.Detector, platform ...detect.Detector) detect.Detector {
 	chain := []detect.Detector{docker.New(daemons...), docker.GuardHelpers(fallback)}
 	chain = append(chain, platform...)
+	// A development server is a plain process that fallback describes further.
+	chain = append(chain, devserver.New(fallback, devserver.OSFileSystem{}, home))
 	return detect.Chain(append(chain, fallback)...)
 }

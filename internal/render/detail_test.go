@@ -2,6 +2,7 @@ package render
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -31,6 +32,11 @@ func serviceWorkersReport() report.PortReport {
 					{Key: "Label", Value: "homebrew.mxcl.php@8.4"},
 					{Key: "Process", Value: name + " (PID " + strconv.Itoa(pid) + ")"},
 					{Key: "Uptime", Value: "3d 0h"},
+					{Key: "Since", Value: "2026-11-09 08:30"},
+					{Key: "Command", Value: name + ": pool www"},
+					{Key: "User", Value: "jeffry"},
+					{Key: "Cwd", Value: "/opt/homebrew/var"},
+					{Key: "Started by", Value: name + " ← launchd"},
 				},
 				Terminator: fakeTerminator("brew services stop php@8.4"),
 			},
@@ -51,6 +57,7 @@ func processReport() report.PortReport {
 				{Key: "Command", Value: longCommand},
 				{Key: "User", Value: "jeffry"},
 				{Key: "Uptime", Value: "6d 1h"},
+				{Key: "Since", Value: "2026-11-09 08:30"},
 				{Key: "Cwd", Value: "/Users/jeffry/Projects/some/deeply/nested/project/directory"},
 				{Key: "Started by", Value: "Antigravity ← launchd"},
 			},
@@ -338,4 +345,66 @@ func TestText_HiddenOwnerHintOnceInHeadlineAdviceNoteRemains(t *testing.T) {
 		t.Fatal(err)
 	}
 	golden(t, "text_owner_not_visible.golden", []byte(buf.String()))
+}
+
+func TestText_DetailShowsTheStartTimeNextToTheUptime(t *testing.T) {
+	out := string(renderText(t, Colors{}, processReport()))
+
+	if !strings.Contains(out, "6d 1h (since 2026-11-09 08:30)") || strings.Contains(out, "Since") {
+		t.Errorf("want the start time on the uptime line:\n%s", out)
+	}
+}
+
+func TestText_DetailDockerSeparatesContainerAndHostFacts(t *testing.T) {
+	out := string(renderText(t, Colors{}, dockerReport()))
+
+	last := -1
+	for _, label := range []string{"Uptime", "Mapping", "Host process", "Host user", "Host started by", "Host command", "Host directory"} {
+		i := strings.Index(out, "     "+label+"  ")
+		if i <= last {
+			t.Fatalf("label %q missing or out of order:\n%s", label, out)
+		}
+		last = i
+	}
+}
+
+func TestText_DetailDockerHostCommandWraps(t *testing.T) {
+	r := dockerReport()
+	r.Findings[0].Explanation.Details = []detect.Detail{{Key: "Host command", Value: longCommand}}
+	var buf strings.Builder
+	if err := Text(&buf, []report.PortReport{r}, Options{Width: 80}); err != nil {
+		t.Fatal(err)
+	}
+
+	if flat := strings.Join(strings.Fields(buf.String()), " "); !strings.Contains(flat, longCommand) {
+		t.Errorf("the host command must wrap like any command:\n%s", buf.String())
+	}
+}
+
+// A master and its workers on one socket: the block names the master and
+// offers to stop it, whatever the PID order.
+func TestDetail_StopTargetsTheTopHolder(t *testing.T) {
+	finding := func(pid, ppid int) report.Finding {
+		return report.Finding{
+			Socket:  socket.Socket{Port: 80, Protocol: socket.TCP, Addr: netip.MustParseAddr("127.0.0.1"), State: socket.Listen, PID: pid},
+			Process: &proc.Process{PID: pid, PPID: ppid, Name: "nginx", Ancestors: []proc.Ancestor{{PID: ppid}}},
+			Explanation: detect.Explanation{
+				Source: detect.SourceProcess, Title: "nginx",
+				Terminator: fakeTerminator(fmt.Sprintf("kill -TERM %d (nginx)", pid)),
+			},
+		}
+	}
+	var b strings.Builder
+
+	writeDetail(&b, report.PortReport{Port: 80, Findings: []report.Finding{finding(100, 500), finding(500, 1)}}, Options{})
+
+	got := b.String()
+	for _, want := range []string{"nginx (PID 500)", "+1 more", "kill -TERM 500"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("block lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "kill -TERM 100") {
+		t.Errorf("block offers to stop a worker:\n%s", got)
+	}
 }

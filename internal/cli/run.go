@@ -15,6 +15,7 @@ import (
 	"github.com/JtheGunner/portwhy/internal/render"
 	"github.com/JtheGunner/portwhy/internal/report"
 	"github.com/JtheGunner/portwhy/internal/socket"
+	"github.com/JtheGunner/portwhy/internal/textutil"
 )
 
 // Exit codes. When several apply, the highest precedence wins:
@@ -29,6 +30,8 @@ const (
 )
 
 const interruptedMessage = "portwhy: interrupted; no further signals sent"
+
+const stdoutRedirectedDetail = "stdout is redirected so the explanation is not on screen; run without redirection or use --yes"
 
 // Flags are the command line options.
 type Flags struct {
@@ -63,6 +66,9 @@ func Run(ctx context.Context, d Deps, args []string, flags Flags) int {
 	if flags.Force && !flags.Kill {
 		return fail(d, errors.New("--force requires --kill"))
 	}
+	if flags.DryRun && !flags.Kill {
+		return fail(d, errors.New("--dry-run requires --kill"))
+	}
 
 	svc := report.Service{Sockets: d.Sockets, Procs: d.Procs, Detector: d.Detector}
 	reports, err := svc.Explain(ctx, ports)
@@ -84,6 +90,8 @@ func Run(ctx context.Context, d Deps, args []string, flags Flags) int {
 	reports = report.FilterBySource(reports, sources)
 	reports = visibleReports(reports, args)
 	notes := hiddenNotes(unfiltered, reports, args, sources, incomplete)
+	// Before rendering, so the output shows the commands --kill will run.
+	reports = withKillOptions(reports, kill.Options{Force: flags.Force})
 
 	if err := write(d, reports, notes, args, flags, sources, available, incomplete); err != nil {
 		return fail(d, err)
@@ -146,22 +154,43 @@ func dropUnknown(reports []report.PortReport, args []string) ([]report.PortRepor
 	return known, warnings
 }
 
+// withKillOptions returns a copy of reports whose terminators are configured
+// with o. The reports passed in are not modified.
+func withKillOptions(reports []report.PortReport, o kill.Options) []report.PortReport {
+	out := slices.Clone(reports)
+	for i := range out {
+		out[i].Findings = slices.Clone(out[i].Findings)
+		for j, f := range out[i].Findings {
+			if t := f.Explanation.Terminator; t != nil {
+				out[i].Findings[j].Explanation.Terminator = kill.Configure(t, o)
+			}
+		}
+	}
+	return out
+}
+
 // stopAll stops the cause of every busy port and reports whether any attempt
-// failed. Prompts and messages go to stderr so JSON on stdout stays intact.
+// failed. A cause that holds several ports is asked about and stopped once, and
+// every port is then judged on its own. Prompts and messages go to stderr so
+// JSON on stdout stays intact.
 // A declined prompt is the user's choice and not a failure. Once ctx is
 // cancelled (Ctrl-C) nothing further is asked or stopped, and interrupted is
 // true.
 func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Flags) (failed, interrupted bool) {
+	// A prompt without the explanation on screen would be confirmed blindly.
+	promptable := d.StdinIsTTY && d.StderrIsTTY
+	explanationHidden := promptable && !d.IsTTY
 	opts := kill.Options{
 		Yes:         flags.Yes,
 		Force:       flags.Force,
 		DryRun:      flags.DryRun,
-		Interactive: d.StdinIsTTY && d.StderrIsTTY,
+		Interactive: promptable && !explanationHidden,
 		In:          d.Stdin,
 		Out:         d.Stderr,
 	}
 	check := portFree(d.Sockets)
-	done := make(map[string]bool)
+	// outcomes holds the result of the one stop attempt per command.
+	outcomes := make(map[string]error)
 	ropts := textOptions(d, nil, flags, nil)
 	ropts.Colors = render.NewColors(d.StderrIsTTY, flags.NoColor)
 	counts := map[render.KillOutcome]int{}
@@ -184,12 +213,18 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 		}
 	}()
 
-	for _, r := range reports {
+	for n, r := range reports {
 		// With several holders the port stays busy until the last one is
-		// stopped, so "still busy" is judged only after all of them.
+		// stopped, and a failed stop does not matter once the port is free, so
+		// failures are judged only after all of them.
+		var failures []string
 		var stillBusy error
 		freed := false
-		for i, f := range r.Findings {
+		// seen holds what was already handled or reported for this port.
+		seen := make(map[string]bool)
+		// A master comes before its workers: stopping it usually ends them,
+		// while a stopped worker may be started again.
+		for i, f := range report.ParentsFirst(r.Findings) {
 			if i > 0 && !flags.DryRun && portIsFree(ctx, check, r.Port) {
 				// An earlier stop already freed the port; the remaining findings
 				// belong to processes that are gone.
@@ -198,24 +233,48 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 			if ctx.Err() != nil {
 				return failed, true
 			}
+			if f.Blocked != "" {
+				// Several findings share one reason; it is reported once.
+				key := "blocked:" + f.Blocked
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				reason := textutil.Clean(f.Blocked)
+				if flags.DryRun {
+					_, _ = fmt.Fprintln(d.Stderr, render.KillLine(render.KillFailed, r.Port, reason, ropts))
+					continue
+				}
+				failures = append(failures, reason)
+				continue
+			}
 			if f.Explanation.Terminator == nil {
 				hint := noStopHint(f)
 				if flags.DryRun {
 					_, _ = fmt.Fprintln(d.Stderr, render.KillLine(render.KillFailed, r.Port, hint, ropts))
 					continue
 				}
-				line(render.KillFailed, r.Port, hint)
-				failed = true
+				failures = append(failures, hint)
 				continue
 			}
 			t := f.Explanation.Terminator
-			key := fmt.Sprintf("%d/%s", r.Port, t.Describe())
-			if done[key] {
+			key := t.Describe()
+			if seen[key] {
 				continue
 			}
-			done[key] = true
+			seen[key] = true
 
-			err := kill.Run(ctx, t, r.Port, opts, check)
+			err, attempted := outcomes[key]
+			if !attempted {
+				o := opts
+				// Earlier ports are already dealt with.
+				o.Ports = portsStoppedBy(reports[n:], key)
+				err = kill.Run(ctx, t, r.Port, o, nil)
+				outcomes[key] = err
+			}
+			if err == nil && !flags.DryRun {
+				err = kill.Verify(ctx, r.Port, opts, check)
+			}
 			if err != nil && ctx.Err() != nil {
 				// Aborted, not failed: the port gets no status line.
 				return failed, true
@@ -228,28 +287,42 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 				}
 			case errors.Is(err, kill.ErrDeclined):
 				line(render.KillDeclined, r.Port, "")
-			case errors.Is(err, kill.ErrStillBusy) && len(r.Findings) > 1:
+			case errors.Is(err, kill.ErrNotInteractive) && explanationHidden:
+				// Every holder of the port meets this; it is said once.
+				if !slices.Contains(failures, stdoutRedirectedDetail) {
+					failures = append(failures, stdoutRedirectedDetail)
+				}
+			case errors.Is(err, kill.ErrStillBusy):
 				stillBusy = err
 			default:
-				line(render.KillFailed, r.Port, err.Error())
-				failed = true
+				failures = append(failures, err.Error())
 			}
 		}
 		// The port is checked even after a successful stop, because something
 		// may have taken it again since.
-		if stillBusy == nil {
+		if stillBusy == nil && len(failures) == 0 {
 			continue
 		}
 		free := portIsFree(ctx, check, r.Port)
 		switch {
 		case ctx.Err() != nil:
 			return failed, true
-		case free && freed:
-			// Already reported as free.
 		case free:
-			line(render.KillStopped, r.Port, "")
+			// The port counts as a whole: it is free, so nothing failed. The
+			// errors are still shown.
+			for _, failure := range failures {
+				_, _ = fmt.Fprintf(d.Stderr, "portwhy: :%d is free, although one stop failed: %s\n", r.Port, textutil.Clean(failure))
+			}
+			if !freed {
+				line(render.KillStopped, r.Port, "")
+			}
 		default:
-			line(render.KillFailed, r.Port, stillBusy.Error())
+			if stillBusy != nil {
+				failures = append(failures, stillBusy.Error())
+			}
+			for _, failure := range failures {
+				line(render.KillFailed, r.Port, failure)
+			}
 			failed = true
 		}
 	}
@@ -262,6 +335,20 @@ func noStopHint(f report.Finding) string {
 		return "not stopping it: stopping a port forwarding helper can take down the whole container environment"
 	}
 	return "cannot stop it: the owning process is not visible; try again with sudo"
+}
+
+// portsStoppedBy returns the ports held by a cause that the command stops.
+func portsStoppedBy(reports []report.PortReport, command string) []uint16 {
+	var ports []uint16
+	for _, r := range reports {
+		if slices.ContainsFunc(r.Findings, func(f report.Finding) bool {
+			t := f.Explanation.Terminator
+			return f.Blocked == "" && t != nil && t.Describe() == command
+		}) {
+			ports = append(ports, r.Port)
+		}
+	}
+	return ports
 }
 
 // portIsFree reports whether the port is verifiably free. A failing check

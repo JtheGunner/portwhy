@@ -20,7 +20,7 @@ func (helperProcs) Read(_ context.Context, pid int) (proc.Process, error) {
 // stop its service, or the signal-based fallback, also without a daemon.
 func TestChainDetectors_NoStopForForwardingHelper(t *testing.T) {
 	platform := fixedDetector{t: &fakeTerminator{describe: "launchctl bootout"}}
-	chain := chainDetectors(nil, detect.Generic(), platform)
+	chain := chainDetectors(nil, "", detect.Generic(), platform)
 
 	got, ok := chain.Detect(context.Background(), socket.Socket{}, &proc.Process{PID: 700, Name: "com.docker.backend"})
 
