@@ -26,7 +26,7 @@ One command that explains who holds a port and stops it the right way.
 When a server fails with `address already in use`, you normally combine `lsof` or `ss`, `docker ps`, `systemctl` and `ps` to find out who is responsible. `portwhy` answers it in one step: it follows the chain from the port to the process, its parents, and the container or service behind it — then offers to stop the cause, never silently.
 
 ```text
- port ──▶ process ──▶ parents ──▶ Docker │ systemd │ launchd │ plain process
+ port ──▶ process ──▶ parents ──▶ Docker │ Podman │ systemd │ launchd │ plain process
                                               │
                           explanation + advice ──▶ [--kill] stop it, then verify the port is free
 ```
@@ -85,7 +85,7 @@ $ portwhy --expanded
   ⚠  5353  udp  0.0.0.0    PID 13250
 ```
 
-The hint under the all-ports overview names the sources currently in use, so you can see what to filter by. `--source` accepts `docker`, `systemd`, `launchd` and `process` (a plain process without a service). Repeat the flag or separate values with commas to combine them. With `--kill`, the filter also limits which ports are stopped.
+The hint under the all-ports overview names the sources currently in use, so you can see what to filter by. `--source` accepts `docker`, `podman`, `systemd`, `launchd` and `process` (a plain process without a service). `docker` does not include Podman containers. Repeat the flag or separate values with commas to combine them. With `--kill`, the filter also limits which ports are stopped.
 
 The filter never turns a busy port into a free one. If you name a port that only other sources hold, portwhy says so, stops nothing on it and exits with `0` (unless another stop fails):
 
@@ -126,6 +126,27 @@ With `--kill`, every port gets a status line (`✓` stopped, `ℹ` left untouche
 > [!TIP]
 > Add `--dry-run` to `--kill` to see exactly what would be executed without stopping anything.
 
+### 🐳 Docker and Podman
+
+A published container port is explained with the container's name, image, mapping, uptime and restart policy. `--kill` stops the container through the engine's API on its Unix socket; no `docker` or `podman` CLI is run. Podman pods and Kubernetes are not handled.
+
+portwhy asks these sockets, as far as they exist:
+
+| | Engine | Sockets |
+| :-: | --- | --- |
+| 🐳 | Docker (the first one found) | `$DOCKER_HOST` (`unix://` only), `/var/run/docker.sock`, `~/.docker/run/docker.sock`, `~/.colima/default/docker.sock`, `~/.orbstack/run/docker.sock` |
+| 🦭 | Podman | `$CONTAINER_HOST` (`unix://` only) |
+| 👤 | Podman, rootless | `$XDG_RUNTIME_DIR/podman/podman.sock`, `/run/user/<uid>/podman/podman.sock` |
+| 🔐 | Podman, rootful | `/run/podman/podman.sock` |
+| 🍎 | Podman Machine (macOS) | `$TMPDIR/podman/podman-machine-default-api.sock`, `~/.local/share/containers/podman/machine/podman.sock` |
+
+Podman needs an active API socket. On Linux, enable it with `systemctl --user enable --now podman.socket` (rootless) or `sudo systemctl enable --now podman.socket` (rootful). On macOS, the machine has to be running; for a machine with another name, set `CONTAINER_HOST` to its socket.
+
+> [!NOTE]
+> A socket that you may not read is skipped without a message. The port is then explained like any other process, never reported as free. Rootful Podman needs `sudo portwhy`. With `sudo`, portwhy searches the sockets of `root`, so it may not see your rootless containers.
+
+A container that a systemd unit runs gets a hint naming the unit, because the unit may start it again.
+
 ### 📄 Plain output
 
 `--plain` prints one line per listening socket, without grouping, colour or shortening, for `grep`, `awk` and `cut`. Columns are separated by a tab, in this fixed order:
@@ -136,7 +157,7 @@ With `--kill`, every port gets a status line (`✓` stopped, `ℹ` left untouche
 | 2 | protocol (`tcp` or `udp`) | `tcp` |
 | 3 | address | `0.0.0.0` |
 | 4 | PID (`0` if the owner is not visible) | `812` |
-| 5 | source that explained the socket (`docker`, `systemd`, `launchd`, `process`) | `docker` |
+| 5 | source that explained the socket (`docker`, `podman`, `systemd`, `launchd`, `process`) | `docker` |
 | 6 | process name (`-` if the owner is not visible) | `postgres` |
 
 Lines are ordered by port, protocol, address and PID. A socket with a hidden owner gets its own line. A port with no listener prints nothing, and neither does a port that `--source` hides. Exit codes are unchanged, and `--plain` cannot be combined with `--json` (exit code 2).
@@ -155,7 +176,7 @@ portwhy --plain | awk -F'\t' '$5 == "docker" { print $1 }'
 | ✅ | `-y`, `--yes` | skip the confirmation prompt (requires `--kill`) |
 | 💥 | `--force` | send SIGKILL immediately instead of SIGTERM (requires `--kill`) |
 | 👀 | `--dry-run` | show what `--kill` would do without doing it |
-| 🔎 | `--source <name>` | only show ports held by this source: `docker`, `systemd`, `launchd` or `process` (repeatable, comma-separated) |
+| 🔎 | `--source <name>` | only show ports held by this source: `docker`, `podman`, `systemd`, `launchd` or `process` (repeatable, comma-separated) |
 | 🤖 | `--json` | print machine-readable JSON (`"version": 1`) |
 | 📄 | `--plain` | print one tab-separated line per socket: port, protocol, address, PID, source, name (cannot be combined with `--json`) |
 | 🎨 | `--no-color` | disable coloured output (`NO_COLOR`, `TERM=dumb` and non-TTY output are honoured too) |
@@ -188,7 +209,7 @@ With port arguments (single ports or ranges), `0` and `1` follow the real occupa
 > [!IMPORTANT]
 > Stopping is always an explicit, confirmed action. The prompt appears only when stdin and stderr are terminals.
 
-- Each source is stopped the way it expects: `docker stop`, `systemctl stop`, `launchctl bootout`, `brew services stop`, or a signal for a plain process.
+- Each source is stopped the way it expects: `docker stop`, `podman stop`, `systemctl stop`, `launchctl bootout`, `brew services stop`, or a signal for a plain process.
 - portwhy never stops PID 1 or itself, re-checks the process start time before signalling (PID reuse), and verifies afterwards that the port is free.
 - A process owned by another user is reported with a `sudo` hint. portwhy never escalates silently.
 - A port held by a process that portwhy cannot see is never reported as free.

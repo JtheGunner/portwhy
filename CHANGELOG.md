@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Ports published by Podman containers are explained like Docker ports and stopped through Podman's API socket (rootless, rootful, `CONTAINER_HOST` and, on macOS, Podman Machine). `--source podman` filters for them.
+
+### Changed
+- `--source docker` no longer includes Podman containers, also when Podman is reached through `docker.sock` or `DOCKER_HOST`.
+
 ### Fixed
 - `--kill` no longer reports a failure when several processes hold a port and stopping all of them frees it.
 - Shell completion no longer suggests flags after `--`.

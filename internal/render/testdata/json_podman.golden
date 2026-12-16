@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "ports": [
+    {
+      "port": 5432,
+      "state": "busy",
+      "findings": [
+        {
+          "protocol": "tcp",
+          "address": "0.0.0.0",
+          "pid": 812,
+          "process": {
+            "pid": 812,
+            "ppid": 1,
+            "name": "postgres",
+            "cmdline": [
+              "postgres",
+              "-D",
+              "/data"
+            ],
+            "user": "root",
+            "started": "2026-11-09T08:30:00Z",
+            "ancestors": [
+              {
+                "pid": 1,
+                "name": "init"
+              }
+            ]
+          },
+          "source": "podman",
+          "title": "Podman container \"db\" (docker.io/library/postgres:16)",
+          "details": [
+            {
+              "key": "Mapping",
+              "value": "5432→5432"
+            },
+            {
+              "key": "up",
+              "value": "3 days"
+            }
+          ],
+          "hints": [
+            "systemd unit \"db.service\" manages this container and may start it again; stop the unit to keep it down"
+          ],
+          "advice": [],
+          "terminate": {
+            "command": "podman stop db"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -105,6 +105,25 @@ func renderJSON(t *testing.T, reports ...report.PortReport) []byte {
 	return buf.Bytes()
 }
 
+// podmanReport is dockerReport for a container that Podman publishes.
+func podmanReport() report.PortReport {
+	r := dockerReport()
+	e := &r.Findings[0].Explanation
+	e.Source = detect.SourcePodman
+	e.Title = `Podman container "db" (docker.io/library/postgres:16)`
+	e.Hints = []string{`systemd unit "db.service" manages this container and may start it again; stop the unit to keep it down`}
+	e.Terminator = fakeTerminator("podman stop db")
+	return r
+}
+
+func TestText_PodmanFinding(t *testing.T) {
+	golden(t, "text_podman.golden", renderText(t, Colors{}, podmanReport()))
+}
+
+func TestJSON_PodmanFinding(t *testing.T) {
+	golden(t, "json_podman.golden", renderJSON(t, podmanReport()))
+}
+
 func TestText_DockerFinding(t *testing.T) {
 	golden(t, "text_docker.golden", renderText(t, Colors{}, dockerReport()))
 }

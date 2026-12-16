@@ -16,6 +16,7 @@ type Source string
 // Known sources.
 const (
 	SourceDocker  Source = "docker"
+	SourcePodman  Source = "podman"
 	SourceSystemd Source = "systemd"
 	SourceLaunchd Source = "launchd"
 	SourceProcess Source = "process"

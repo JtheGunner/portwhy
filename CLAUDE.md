@@ -10,13 +10,13 @@ Go CLI: `portwhy <port>` explains why a local port is taken (process, container,
 
 ## Architecture
 
-`socket` → `proc` → `detect` (docker → systemd | launchd → generic) → `advise` → `report` → `render`; `kill` executes the `Terminator` a detector returns. OS-specific code only in `socket`, `proc`, `detect/systemd`, `detect/launchd`, `cli/deps_*.go` behind build tags and interfaces. Keep `cmd/portwhy/main.go` to startup and exit code.
+`socket` → `proc` → `detect` (docker, one per Docker/Podman socket → systemd | launchd → generic) → `advise` → `report` → `render`; `kill` executes the `Terminator` a detector returns. OS-specific code only in `socket`, `proc`, `detect/systemd`, `detect/launchd`, `cli/deps_*.go` behind build tags and interfaces. Keep `cmd/portwhy/main.go` to startup and exit code.
 
 ## Hard rules
 
 - Anything that shells out goes through `internal/execx.Runner` with a context timeout — no direct `exec.Command` elsewhere, so it stays fakeable.
 - No cgo; one static binary. Runtime dependencies: cobra and `golang.org/x/term` only. Tests use stdlib `testing` — no assertion library. Ask before adding a dependency.
-- Docker is spoken to via its Unix-socket HTTP API (2 s timeout, silent skip when unreachable), never via the `docker` CLI.
+- Docker and Podman are spoken to via the Docker-compatible Unix-socket HTTP API (2 s timeout, silent skip when unreachable or not permitted), never via the `docker` or `podman` CLI.
 - Killing safety is non-negotiable: always confirmed (prompt only on a TTY), never PID 1 or own PID, re-check process start time before signalling (PID reuse), verify the port is free afterwards, never escalate with silent `sudo`. A port held by a process we cannot see must never be reported as free.
 - Exit codes: `0` busy and explained, `1` all free, `2` error, `3` kill failed, `130` interrupted by Ctrl-C; precedence `130 > 2 > 3 > 0 > 1`. JSON output carries `"version": 1`; changing the schema needs a version bump.
 - Parsers for external formats (`/proc`, `lsof -F`, `pcblist_n`, `ps`, `launchctl`, Docker JSON) are untagged pure functions with fixtures in `testdata/`, so they run on both OSes.
@@ -44,4 +44,5 @@ CI job `drift` (pull requests only, warn-only) runs doc-drift-checker, pinned to
 
 - macOS socket data comes from `lsof` (owning PID, own processes only without root) merged with the kernel list `net.inet.{tcp,udp}.pcblist_n` read through `syscall.Sysctl` (every listener, PID 0 for invisible owners); `netstat` is not used, `gopsutil` is not adopted. macOS 27 shows some callers (node, Go programs) only their own sockets: the collector then returns `socket.ErrRestricted`, and a port without a finding is never reported as free. `go test` runs the binary that way, so the full view can only be checked by hand from a shell. The layout is undocumented, so the parser rejects anything unexpected.
 - The systemd detector matches the whole cgroup of a unit, not only its MainPID: nginx-style workers also hold the port, and a signal to a worker is undone by the master respawning it, so only `systemctl stop` frees the port. The explanation shows the holder's role and a hint that the whole unit stops.
-- Podman and dev-server heuristics are v0.2; `wait`/`free` subcommands only if demand appears.
+- Podman shares `internal/detect/docker`; `GET /version` decides the engine once a port matched, so Podman behind `docker.sock` is labelled Podman. Pods and Kubernetes are not handled.
+- Dev-server heuristics are v0.2; `wait`/`free` subcommands only if demand appears.

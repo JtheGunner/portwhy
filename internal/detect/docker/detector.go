@@ -17,32 +17,42 @@ import (
 	"github.com/JtheGunner/portwhy/internal/textutil"
 )
 
-const shortIDLength = 12
+const (
+	shortIDLength = 12
+	// systemdUnitLabel is set by Podman on containers that a unit runs.
+	systemdUnitLabel = "PODMAN_SYSTEMD_UNIT"
+)
 
-// vmHelpers are the processes that forward published ports out of a Docker VM.
+// vmHelpers are the processes that forward published ports out of a VM.
 var vmHelpers = []string{
 	"com.docker.backend", "com.docker.vpnkit", "vpnkit", // Docker Desktop
 	"OrbStack Helper", // OrbStack
 	"limactl",         // Lima, Colima, Rancher Desktop
+	"gvproxy",         // Podman Machine
 }
 
 // Detector explains a socket whose port a running container publishes. It
 // matches on the published port and address, because under Docker Desktop,
 // Colima and OrbStack the listener is a VM helper. The owning process only
-// matters when such a helper binds loopback (see publishedOn). The container list is fetched at most once per Detector; when the daemon is
-// unreachable the Detector never matches, so the next detector in the chain
-// takes over.
+// matters when such a helper binds loopback (see publishedOn). One Detector asks
+// one engine. The container list is fetched at most once per Detector; when the
+// daemon is unreachable the Detector never matches, so the next detector in the
+// chain takes over.
 type Detector struct {
 	api API
 	now func() time.Time
 
 	once       sync.Once
 	containers []Container
+
+	identify sync.Once
+	kind     Engine
 }
 
-// New returns a Detector that asks api for the container list.
-func New(api API) *Detector {
-	return &Detector{api: api, now: time.Now}
+// New returns a Detector that asks api for the container list. implied is the
+// engine assumed when the daemon does not say what it is.
+func New(api API, implied Engine) *Detector {
+	return &Detector{api: api, now: time.Now, kind: implied}
 }
 
 // Detect implements detect.Detector.
@@ -52,13 +62,14 @@ func (d *Detector) Detect(ctx context.Context, s socket.Socket, p *proc.Process)
 		return nil, false
 	}
 
+	engine := d.engine(ctx)
 	name := containerName(container)
 	cleanName := textutil.Clean(name)
 	e := &detect.Explanation{
-		Source:     detect.SourceDocker,
-		Title:      fmt.Sprintf("Docker container %q (%s)", cleanName, textutil.Clean(container.Image)),
+		Source:     engine.Source,
+		Title:      fmt.Sprintf("%s container %q (%s)", engine.Title, cleanName, textutil.Clean(container.Image)),
 		Details:    []detect.Detail{{Key: "Mapping", Value: fmt.Sprintf("%d→%d", port.PublicPort, port.PrivatePort)}},
-		Terminator: &terminator{api: d.api, id: container.ID, name: name},
+		Terminator: &terminator{api: d.api, command: engine.Command, id: container.ID, name: name},
 	}
 
 	// The inspect call is best effort: without it the container is still
@@ -71,9 +82,12 @@ func (d *Detector) Detect(ctx context.Context, s socket.Socket, p *proc.Process)
 		if policy != "" && policy != "no" {
 			e.Details = append(e.Details, detect.Detail{Key: "Restart policy", Value: textutil.Clean(policy)})
 		}
-		if policy == "always" || policy == "unless-stopped" {
+		if engine == DockerEngine && (policy == "always" || policy == "unless-stopped") {
 			e.Hints = append(e.Hints, fmt.Sprintf("restart policy %q: the container comes back after a Docker restart", policy))
 		}
+	}
+	if unit := container.Labels[systemdUnitLabel]; engine == PodmanEngine && unit != "" {
+		e.Hints = append(e.Hints, fmt.Sprintf("systemd unit %q manages this container and may start it again; stop the unit to keep it down", textutil.Clean(unit)))
 	}
 	return e, true
 }
@@ -124,7 +138,7 @@ func publishedOn(ip string, addr netip.Addr, owner *proc.Process) bool {
 	return published.Unmap() == addr
 }
 
-// isVMHelper reports whether p forwards ports for a Docker VM.
+// isVMHelper reports whether p forwards ports for a container VM.
 func isVMHelper(p *proc.Process) bool {
 	if p == nil {
 		return false
@@ -153,17 +167,19 @@ func containerName(c Container) string {
 	return c.ID
 }
 
-// terminator stops a container through the Docker API.
+// terminator stops a container through the engine API. command only names the
+// engine in the description; no CLI is run.
 type terminator struct {
-	api  API
-	id   string
-	name string
+	api     API
+	command string
+	id      string
+	name    string
 }
 
 var _ kill.Terminator = (*terminator)(nil)
 
 func (t *terminator) Describe() string {
-	return "docker stop " + textutil.Clean(t.name)
+	return t.command + " stop " + textutil.Clean(t.name)
 }
 
 func (t *terminator) Terminate(ctx context.Context) error {

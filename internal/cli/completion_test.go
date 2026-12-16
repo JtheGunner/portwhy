@@ -56,7 +56,7 @@ func completeWith(t *testing.T, d Deps, args ...string) (candidates []string, di
 func TestCompletion_SourceSuggestsAllKnownSources(t *testing.T) {
 	got, directive := complete(t, "--source", "")
 
-	want := []string{"docker", "launchd", "process", "systemd"}
+	want := []string{"docker", "launchd", "podman", "process", "systemd"}
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("candidates = %v, want %v", got, want)
@@ -88,7 +88,7 @@ func TestCompletion_SourceSkipsAlreadyChosenValues(t *testing.T) {
 	if slices.Contains(got, "docker,docker") {
 		t.Errorf("candidates %v repeat an already chosen source", got)
 	}
-	if want := 3; len(got) != want {
+	if want := 4; len(got) != want {
 		t.Errorf("got %d candidates %v, want %d", len(got), got, want)
 	}
 }

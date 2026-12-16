@@ -1,0 +1,12 @@
+─────── :5432 · Podman container "db" (docker.io/library/postgres:16) ────────
+
+  ℹ  tcp 0.0.0.0
+
+     Process  postgres (PID 812)
+     Mapping  5432→5432
+     up       3 days
+
+  →  Stop     podman stop db
+
+  ⚠  systemd unit "db.service" manages this container and may start it again; stop the unit to keep it down
+

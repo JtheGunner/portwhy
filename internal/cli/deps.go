@@ -3,6 +3,7 @@ package cli
 import (
 	"io"
 	"os"
+	"runtime"
 
 	"golang.org/x/term"
 
@@ -57,16 +58,26 @@ func terminalWidth(f *os.File) int {
 	return width
 }
 
-// newDetector builds the detector chain: Docker first when a daemon socket
-// exists, then the platform detectors in order, then fallback. Docker goes
-// first because under Docker Desktop, Colima and OrbStack the listening
-// process is a VM helper that says nothing about the container.
+// newDetector builds the detector chain: one container detector per engine
+// socket (Docker first, then Podman), then the platform detectors in order,
+// then fallback. Containers go first because under Docker Desktop, Colima,
+// OrbStack and Podman Machine the listening process is a VM helper that says
+// nothing about the container.
 func newDetector(fallback detect.Detector, platform ...detect.Detector) detect.Detector {
-	var chain []detect.Detector
 	// A missing home directory only drops the per-user socket candidates.
 	home, _ := os.UserHomeDir()
-	if path := docker.FindSocket(os.Getenv("DOCKER_HOST"), home, docker.IsSocket); path != "" {
-		chain = append(chain, docker.New(docker.NewClient(path)))
+	env := docker.SocketEnv{
+		GOOS:          runtime.GOOS,
+		DockerHost:    os.Getenv("DOCKER_HOST"),
+		ContainerHost: os.Getenv("CONTAINER_HOST"),
+		XDGRuntimeDir: os.Getenv("XDG_RUNTIME_DIR"),
+		UID:           os.Getuid(),
+		Home:          home,
+		TmpDir:        os.Getenv("TMPDIR"),
+	}
+	var chain []detect.Detector
+	for _, e := range docker.FindEndpoints(env, docker.IsSocket, docker.ResolvePath) {
+		chain = append(chain, docker.New(docker.NewClient(e.Path), e.Engine))
 	}
 	chain = append(chain, platform...)
 	return detect.Chain(append(chain, fallback)...)

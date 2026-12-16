@@ -1,0 +1,8 @@
+{
+  "Platform": {"Name": "Docker Engine - Community"},
+  "Components": [
+    {"Name": "Engine", "Version": "27.4.0"},
+    {"Name": "containerd", "Version": "1.7.24"}
+  ],
+  "Version": "27.4.0"
+}

@@ -24,6 +24,15 @@ type fakeAPI struct {
 	listCalls  int
 	inspectIDs []string
 	stoppedIDs []string
+
+	version      Version
+	versionErr   error
+	versionCalls int
+}
+
+func (f *fakeAPI) Version(context.Context) (Version, error) {
+	f.versionCalls++
+	return f.version, f.versionErr
 }
 
 func (f *fakeAPI) ListContainers(context.Context) ([]Container, error) {
@@ -73,7 +82,7 @@ func publishing(ips ...string) []Container {
 }
 
 func newTestDetector(api API) *Detector {
-	d := New(api)
+	d := New(api, DockerEngine)
 	d.now = func() time.Time { return time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC) }
 	return d
 }
@@ -361,7 +370,7 @@ func TestDetector_SilentFallbackOnHangingDaemon(t *testing.T) {
 	c.readTimeout = 100 * time.Millisecond
 
 	start := time.Now()
-	_, ok := New(c).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
+	_, ok := New(c, DockerEngine).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
 
 	if ok {
 		t.Error("Detect() matched against a hanging daemon")

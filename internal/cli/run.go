@@ -43,7 +43,7 @@ type Flags struct {
 	// Expanded switches the overview of all ports to the airy layout.
 	Expanded bool
 	// Source limits the listing, and with Kill the stop, to ports whose owner
-	// is one of these sources (docker, systemd, launchd, process).
+	// is one of these sources (docker, podman, systemd, launchd, process).
 	Source []string
 }
 
@@ -394,7 +394,7 @@ func sourceNames(sources []detect.Source) string {
 // knownSources are the values --source accepts. A known source that is not
 // currently listening is valid and simply matches nothing.
 var knownSources = []detect.Source{
-	detect.SourceDocker, detect.SourceSystemd, detect.SourceLaunchd, detect.SourceProcess,
+	detect.SourceDocker, detect.SourcePodman, detect.SourceSystemd, detect.SourceLaunchd, detect.SourceProcess,
 }
 
 // parseSources validates the --source values, case-insensitively and without
