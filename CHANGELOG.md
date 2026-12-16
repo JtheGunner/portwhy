@@ -5,7 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- More Docker sockets are found: the current Docker context, the rootless socket, Docker Desktop for Linux, every Colima profile and Rancher Desktop.
+
+### Changed
+- Known port forwarding helpers of Docker and its VMs get a warning and are no longer offered for stopping; `--kill` exits with code `3` for them.
+
 ### Fixed
+- A Docker socket that does not answer no longer hides the other sockets.
 - `--kill` no longer reports a failure when several processes hold a port and stopping all of them frees it.
 - Shell completion no longer suggests flags after `--`.
 

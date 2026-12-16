@@ -57,17 +57,24 @@ func terminalWidth(f *os.File) int {
 	return width
 }
 
-// newDetector builds the detector chain: Docker first when a daemon socket
-// exists, then the platform detectors in order, then fallback. Docker goes
-// first because under Docker Desktop, Colima and OrbStack the listening
-// process is a VM helper that says nothing about the container.
+// newDetector builds the detector chain for the daemon sockets on this
+// machine, the platform detectors and the fallback.
 func newDetector(fallback detect.Detector, platform ...detect.Detector) detect.Detector {
-	var chain []detect.Detector
 	// A missing home directory only drops the per-user socket candidates.
 	home, _ := os.UserHomeDir()
-	if path := docker.FindSocket(os.Getenv("DOCKER_HOST"), home, docker.IsSocket); path != "" {
-		chain = append(chain, docker.New(docker.NewClient(path)))
+	var daemons []docker.API
+	for _, path := range docker.FindSockets(os.Getenv, home, docker.IsSocket) {
+		daemons = append(daemons, docker.NewClient(path))
 	}
+	return chainDetectors(daemons, fallback, platform...)
+}
+
+// chainDetectors orders the detectors: Docker first, because under Docker
+// Desktop, Colima and OrbStack the listening process is a VM helper that says
+// nothing about the container; then the guard that keeps such a helper from
+// being stopped; then the platform detectors and the fallback.
+func chainDetectors(daemons []docker.API, fallback detect.Detector, platform ...detect.Detector) detect.Detector {
+	chain := []detect.Detector{docker.New(daemons...), docker.GuardHelpers(fallback)}
 	chain = append(chain, platform...)
 	return detect.Chain(append(chain, fallback)...)
 }

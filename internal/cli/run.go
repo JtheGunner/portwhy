@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/JtheGunner/portwhy/internal/detect"
+	"github.com/JtheGunner/portwhy/internal/detect/docker"
 	"github.com/JtheGunner/portwhy/internal/kill"
 	"github.com/JtheGunner/portwhy/internal/portspec"
 	"github.com/JtheGunner/portwhy/internal/render"
@@ -198,7 +199,7 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 				return failed, true
 			}
 			if f.Explanation.Terminator == nil {
-				const hint = "cannot stop it: the owning process is not visible; try again with sudo"
+				hint := noStopHint(f)
 				if flags.DryRun {
 					_, _ = fmt.Fprintln(d.Stderr, render.KillLine(render.KillFailed, r.Port, hint, ropts))
 					continue
@@ -253,6 +254,14 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 		}
 	}
 	return failed, false
+}
+
+// noStopHint says why a finding has no Terminator.
+func noStopHint(f report.Finding) string {
+	if _, ok := docker.HelperOf(f.Process); ok {
+		return "not stopping it: stopping a port forwarding helper can take down the whole container environment"
+	}
+	return "cannot stop it: the owning process is not visible; try again with sudo"
 }
 
 // portIsFree reports whether the port is verifiably free. A failing check
