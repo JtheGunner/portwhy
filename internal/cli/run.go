@@ -67,16 +67,25 @@ func Run(ctx context.Context, d Deps, args []string, flags Flags) int {
 	if err != nil {
 		return fail(d, err)
 	}
+	unfiltered := reports
 	reports = report.FilterBySource(reports, sources)
 	reports = visibleReports(reports, args)
+	notes := hiddenNotes(unfiltered, reports, args, sources)
 
-	if err := write(d, reports, args, flags, sources, available); err != nil {
+	if err := write(d, reports, notes, args, flags, sources, available); err != nil {
 		return fail(d, err)
 	}
 	if flags.Kill && stopAll(ctx, d, reports, flags) {
 		return exitKillFailure
 	}
-	if anyBusy(reports) {
+	// Requested ports are free only if nothing listens on them, whatever
+	// --source shows. A run without port arguments requests none, so it follows
+	// the filtered result.
+	occupancy := reports
+	if len(args) > 0 {
+		occupancy = unfiltered
+	}
+	if anyBusy(occupancy) {
 		return exitBusy
 	}
 	return exitAllFree
@@ -174,18 +183,61 @@ func portFree(c socket.Collector) kill.PortChecker {
 	}
 }
 
-func write(d Deps, reports []report.PortReport, args []string, flags Flags, sources []detect.Source, available []report.SourceCount) error {
-	if flags.JSON {
-		return render.JSON(d.Stdout, reports)
+// write renders the reports, followed by the notes about ports hidden by
+// --source. For JSON and plain output the notes go to stderr, so stdout stays
+// parseable.
+func write(d Deps, reports []report.PortReport, notes, args []string, flags Flags, sources []detect.Source, available []report.SourceCount) error {
+	noteOut := d.Stdout
+	var err error
+	switch {
+	case flags.JSON:
+		noteOut, err = d.Stderr, render.JSON(d.Stdout, reports)
+	case flags.Plain:
+		noteOut, err = d.Stderr, render.Plain(d.Stdout, reports)
+	case len(reports) > 0:
+		err = render.Text(d.Stdout, reports, textOptions(d, args, flags, available))
+	case len(notes) == 0:
+		_, err = fmt.Fprintln(d.Stdout, noBusyPortsMessage(sources))
 	}
-	if flags.Plain {
-		return render.Plain(d.Stdout, reports)
-	}
-	if len(reports) == 0 {
-		_, err := fmt.Fprintln(d.Stdout, noBusyPortsMessage(sources))
+	if err != nil {
 		return err
 	}
-	return render.Text(d.Stdout, reports, textOptions(d, args, flags, available))
+	for _, note := range notes {
+		if _, err := fmt.Fprintln(noteOut, note); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// hiddenNotes describes the requested ports that are busy but missing from
+// shown because --source filtered them out: one line per port named on its own,
+// otherwise one summary line if nothing at all would be shown. It returns
+// nothing without port arguments.
+func hiddenNotes(unfiltered, shown []report.PortReport, args []string, sources []detect.Source) []string {
+	if len(args) == 0 {
+		return nil
+	}
+	isShown := make(map[uint16]bool, len(shown))
+	for _, r := range shown {
+		isShown[r.Port] = true
+	}
+	explicit := explicitPorts(args)
+	var notes []string
+	hasHidden := false
+	for _, r := range unfiltered {
+		if len(r.Findings) == 0 || isShown[r.Port] {
+			continue
+		}
+		hasHidden = true
+		if explicit[r.Port] {
+			notes = append(notes, fmt.Sprintf(":%d is busy, but not held by %s.", r.Port, sourceNames(sources)))
+		}
+	}
+	if len(notes) == 0 && hasHidden && len(shown) == 0 {
+		notes = append(notes, fmt.Sprintf("No busy ports from %s; busy ports held by other sources are hidden.", sourceNames(sources)))
+	}
+	return notes
 }
 
 // textOptions are the text layout settings for this run. available are the
@@ -225,11 +277,15 @@ func noBusyPortsMessage(sources []detect.Source) string {
 	if len(sources) == 0 {
 		return "No busy ports."
 	}
+	return "No busy ports from " + sourceNames(sources) + "."
+}
+
+func sourceNames(sources []detect.Source) string {
 	names := make([]string, len(sources))
 	for i, s := range sources {
 		names[i] = string(s)
 	}
-	return "No busy ports from " + strings.Join(names, ", ") + "."
+	return strings.Join(names, ", ")
 }
 
 // knownSources are the values --source accepts. A known source that is not
