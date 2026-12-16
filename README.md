@@ -91,7 +91,9 @@ $ portwhy 3000 --source docker
 :3000 is busy, but not held by docker.
 ```
 
-A range with no match, but with busy ports of other sources, prints `No busy ports from docker; busy ports held by other sources are hidden.` With `--json` and `--plain`, these notes go to stderr, and stdout does not list the hidden ports. Empty output therefore does not mean that a port is free; check the exit code.
+If no port matches at all, but a range holds busy ports of other sources, portwhy also prints `No busy ports from docker; busy ports held by other sources are hidden.` With `--json` and `--plain`, these notes go to stderr, and stdout does not list the hidden ports. Empty output therefore does not mean that a port is free; check the exit code.
+
+Without `sudo`, the owner of some ports is not visible. portwhy then counts such a port as `process`, so `--source systemd` or `--source launchd` can report it as not held by that source although a unit or job holds it. Run with `sudo` to filter reliably.
 
 A named port gets a detailed block that names the service, lists its facts and shows how it would be stopped. A free port says so:
 

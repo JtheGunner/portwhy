@@ -212,8 +212,8 @@ func write(d Deps, reports []report.PortReport, notes, args []string, flags Flag
 
 // hiddenNotes describes the requested ports that are busy but missing from
 // shown because --source filtered them out: one line per port named on its own,
-// otherwise one summary line if nothing at all would be shown. It returns
-// nothing without port arguments.
+// plus one summary line for the other hidden ports if nothing at all is shown.
+// It returns nothing without port arguments.
 func hiddenNotes(unfiltered, shown []report.PortReport, args []string, sources []detect.Source) []string {
 	if len(args) == 0 {
 		return nil
@@ -224,17 +224,18 @@ func hiddenNotes(unfiltered, shown []report.PortReport, args []string, sources [
 	}
 	explicit := explicitPorts(args)
 	var notes []string
-	hasHidden := false
+	hasUnnoted := false
 	for _, r := range unfiltered {
 		if len(r.Findings) == 0 || isShown[r.Port] {
 			continue
 		}
-		hasHidden = true
-		if explicit[r.Port] {
-			notes = append(notes, fmt.Sprintf(":%d is busy, but not held by %s.", r.Port, sourceNames(sources)))
+		if !explicit[r.Port] {
+			hasUnnoted = true
+			continue
 		}
+		notes = append(notes, fmt.Sprintf(":%d is busy, but not held by %s.", r.Port, sourceNames(sources)))
 	}
-	if len(notes) == 0 && hasHidden && len(shown) == 0 {
+	if hasUnnoted && len(shown) == 0 {
 		notes = append(notes, fmt.Sprintf("No busy ports from %s; busy ports held by other sources are hidden.", sourceNames(sources)))
 	}
 	return notes

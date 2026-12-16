@@ -194,8 +194,13 @@ func TestRun_SourceFilterExitAndMessageFollowOccupancy(t *testing.T) {
 			exit: 0, stdout: hiddenRange,
 		},
 		{
-			name: "named port note replaces the range summary",
+			name: "range summary follows the named port note",
 			args: []string{"3000", "5000-9000"}, sources: []string{"launchd"},
+			exit: 0, stdout: ":3000 is busy, but not held by launchd.\n" + hiddenRange,
+		},
+		{
+			name: "no range summary when every hidden port has its own note",
+			args: []string{"3000", "2999-3001"}, sources: []string{"launchd"},
 			exit: 0, stdout: ":3000 is busy, but not held by launchd.\n",
 		},
 		{
