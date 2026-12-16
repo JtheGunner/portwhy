@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -64,9 +65,15 @@ func Run(ctx context.Context, d Deps, args []string, flags Flags) int {
 
 	svc := report.Service{Sockets: d.Sockets, Procs: d.Procs, Detector: d.Detector}
 	reports, err := svc.Explain(ctx, ports)
-	if err != nil {
+	restricted := errors.Is(err, socket.ErrRestricted)
+	if err != nil && !restricted {
 		return fail(d, err)
 	}
+	var warnings []string
+	if restricted {
+		reports, warnings = dropUnknown(reports, args)
+	}
+	incomplete := len(warnings) > 0
 	available := report.CountSources(reports)
 	sources, err := parseSources(flags.Source, available)
 	if err != nil {
@@ -75,19 +82,27 @@ func Run(ctx context.Context, d Deps, args []string, flags Flags) int {
 	unfiltered := reports
 	reports = report.FilterBySource(reports, sources)
 	reports = visibleReports(reports, args)
-	notes := hiddenNotes(unfiltered, reports, args, sources)
+	notes := hiddenNotes(unfiltered, reports, args, sources, incomplete)
 
-	if err := write(d, reports, notes, args, flags, sources, available); err != nil {
+	if err := write(d, reports, notes, args, flags, sources, available, incomplete); err != nil {
 		return fail(d, err)
+	}
+	for _, warning := range warnings {
+		if _, err := fmt.Fprintln(d.Stderr, warning); err != nil {
+			return fail(d, err)
+		}
 	}
 	if flags.Kill {
 		failed, interrupted := stopAll(ctx, d, reports, flags)
 		if interrupted {
 			return exitInterrupted
 		}
-		if failed {
+		if failed && !incomplete {
 			return exitKillFailure
 		}
+	}
+	if incomplete {
+		return exitError
 	}
 	// Requested ports are free only if nothing listens on them, whatever
 	// --source shows. A run without port arguments requests none, so it follows
@@ -100,6 +115,34 @@ func Run(ctx context.Context, d Deps, args []string, flags Flags) int {
 		return exitBusy
 	}
 	return exitAllFree
+}
+
+const restrictedReason = "macOS hides sockets of other processes when portwhy is started this way (for example from node or a Go program); run it directly from a shell"
+
+// dropUnknown removes the reports without findings from a restricted result,
+// because nothing shows that these ports are free. The warnings say what is
+// missing; there are none if every requested port was named and found.
+func dropUnknown(reports []report.PortReport, args []string) ([]report.PortReport, []string) {
+	explicit := explicitPorts(args)
+	known := make([]report.PortReport, 0, len(reports))
+	found := make(map[uint16]bool, len(reports))
+	for _, r := range reports {
+		if len(r.Findings) > 0 {
+			known = append(known, r)
+			found[r.Port] = true
+		}
+	}
+
+	var warnings []string
+	for _, port := range slices.Sorted(maps.Keys(explicit)) {
+		if !found[port] {
+			warnings = append(warnings, fmt.Sprintf("portwhy: cannot tell whether :%d is free: %s", port, restrictedReason))
+		}
+	}
+	if len(args) == 0 || slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, "-") }) {
+		warnings = append(warnings, "portwhy: this list is incomplete: "+restrictedReason)
+	}
+	return known, warnings
 }
 
 // stopAll stops the cause of every busy port and reports whether any attempt
@@ -200,13 +243,19 @@ func portIsFree(ctx context.Context, check kill.PortChecker, port uint16) bool {
 func portFree(c socket.Collector) kill.PortChecker {
 	return func(ctx context.Context, port uint16) (bool, error) {
 		sockets, err := c.Sockets(ctx)
-		if err != nil {
+		prober, canProbe := c.(socket.PortProber)
+		restricted := errors.Is(err, socket.ErrRestricted) && canProbe
+		if err != nil && !restricted {
 			return false, err
 		}
 		for _, s := range sockets {
 			if s.Port == port && s.State == socket.Listen {
 				return false, nil
 			}
+		}
+		if restricted {
+			// The holder may be hidden, so only the system can say "free".
+			return prober.ProbeFree(port)
 		}
 		return true, nil
 	}
@@ -215,7 +264,7 @@ func portFree(c socket.Collector) kill.PortChecker {
 // write renders the reports, followed by the notes about ports hidden by
 // --source. For JSON and plain output the notes go to stderr, so stdout stays
 // parseable.
-func write(d Deps, reports []report.PortReport, notes, args []string, flags Flags, sources []detect.Source, available []report.SourceCount) error {
+func write(d Deps, reports []report.PortReport, notes, args []string, flags Flags, sources []detect.Source, available []report.SourceCount, incomplete bool) error {
 	noteOut := d.Stdout
 	var err error
 	switch {
@@ -225,7 +274,7 @@ func write(d Deps, reports []report.PortReport, notes, args []string, flags Flag
 		noteOut, err = d.Stderr, render.Plain(d.Stdout, reports)
 	case len(reports) > 0:
 		err = render.Text(d.Stdout, reports, textOptions(d, args, flags, available))
-	case len(notes) == 0:
+	case len(notes) == 0 && !incomplete:
 		_, err = fmt.Fprintln(d.Stdout, noBusyPortsMessage(sources))
 	}
 	if err != nil {
@@ -243,7 +292,7 @@ func write(d Deps, reports []report.PortReport, notes, args []string, flags Flag
 // shown because --source filtered them out: one line per port named on its own,
 // plus one summary line for the other hidden ports if nothing at all is shown.
 // It returns nothing without port arguments.
-func hiddenNotes(unfiltered, shown []report.PortReport, args []string, sources []detect.Source) []string {
+func hiddenNotes(unfiltered, shown []report.PortReport, args []string, sources []detect.Source, incomplete bool) []string {
 	if len(args) == 0 {
 		return nil
 	}
@@ -264,7 +313,7 @@ func hiddenNotes(unfiltered, shown []report.PortReport, args []string, sources [
 		}
 		notes = append(notes, fmt.Sprintf(":%d is busy, but not held by %s.", r.Port, sourceNames(sources)))
 	}
-	if hasUnnoted && len(shown) == 0 {
+	if hasUnnoted && len(shown) == 0 && !incomplete {
 		notes = append(notes, fmt.Sprintf("No busy ports from %s; busy ports held by other sources are hidden.", sourceNames(sources)))
 	}
 	return notes

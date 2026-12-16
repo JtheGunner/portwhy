@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os/exec"
 	"slices"
+	"syscall"
 
 	"github.com/JtheGunner/portwhy/internal/execx"
 )
@@ -18,31 +19,124 @@ const lsofNothingFoundExitCode = 1
 
 type darwinCollector struct {
 	runner execx.Runner
+	// sysctl returns the raw value of a kernel variable.
+	sysctl func(name string) ([]byte, error)
 }
 
 // NewDarwinCollector returns a Collector for macOS. It combines two sources:
 // lsof names the owning PID but, without root, only for the current user's
-// processes; netstat lists every listener and TIME_WAIT socket but not their
-// owner. A socket seen only by netstat keeps PID 0, so a port held by another
-// user's process is never reported as free.
+// processes; the kernel socket list (sysctl) holds every listener and TIME_WAIT
+// socket. A socket seen only in the kernel list keeps PID 0, so a port held by
+// another user's process is never reported as free.
 //
-// Spike result: this own lsof/netstat parser is used instead of gopsutil; see
-// "Decisions on record" in CLAUDE.md.
+// macOS 27 shows the whole list only to some callers: started from node or
+// from another Go program, portwhy sees its own sockets only. Sockets then
+// returns what it has together with ErrRestricted.
+//
+// netstat is not used: it prints nothing when such a program starts it.
 func NewDarwinCollector(r execx.Runner) Collector {
-	return darwinCollector{runner: r}
+	return darwinCollector{runner: r, sysctl: readSysctl}
 }
 
 // Sockets implements Collector.
 func (c darwinCollector) Sockets(ctx context.Context) ([]Socket, error) {
-	owned, err := c.lsofSockets(ctx)
+	owned, visible, complete, err := c.snapshot(ctx)
+	if err == nil && !complete {
+		// A listener may just have closed between the two sources.
+		owned, visible, complete, err = c.snapshot(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
-	visible, err := c.netstatSockets(ctx)
-	if err != nil {
-		return nil, err
+	if !complete {
+		return mergeSockets(owned, visible), ErrRestricted
 	}
 	return mergeSockets(owned, visible), nil
+}
+
+// snapshot reads both sources. complete is false if the kernel list holds no
+// socket at all or misses a TCP listener that lsof reports.
+func (c darwinCollector) snapshot(ctx context.Context) (owned, visible []Socket, complete bool, err error) {
+	owned, err = c.lsofSockets(ctx)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	var total int
+	for _, protocol := range []Protocol{TCP, UDP} {
+		data, err := c.sysctl("net.inet." + string(protocol) + ".pcblist_n")
+		if err != nil {
+			return nil, nil, false, fmt.Errorf("read %s socket list: %w", protocol, err)
+		}
+		parsed, records, err := parsePcblist(data, protocol)
+		if err != nil {
+			return nil, nil, false, fmt.Errorf("parse %s socket list: %w", protocol, err)
+		}
+		visible = append(visible, parsed...)
+		total += records
+	}
+
+	listening := make(map[uint16]bool)
+	for _, s := range visible {
+		if s.Protocol == TCP && s.State == Listen {
+			listening[s.Port] = true
+		}
+	}
+	for _, s := range owned {
+		if s.Protocol == TCP && !listening[s.Port] {
+			return owned, visible, false, nil
+		}
+	}
+	return owned, visible, total > 0, nil
+}
+
+// readSysctl retries while the list grows between the size query and the read.
+func readSysctl(name string) (data []byte, err error) {
+	for range 5 {
+		var value string
+		value, err = syscall.Sysctl(name)
+		if !errors.Is(err, syscall.ENOMEM) {
+			return []byte(value), err
+		}
+	}
+	return nil, err
+}
+
+// ProbeFree implements PortProber by binding the wildcard addresses without
+// address reuse, which fails if any socket holds the port.
+func (c darwinCollector) ProbeFree(port uint16) (bool, error) {
+	for _, kind := range []int{syscall.SOCK_STREAM, syscall.SOCK_DGRAM} {
+		for _, address := range []syscall.Sockaddr{
+			&syscall.SockaddrInet4{Port: int(port)},
+			&syscall.SockaddrInet6{Port: int(port)},
+		} {
+			err := bindOnce(kind, address)
+			if errors.Is(err, syscall.EADDRINUSE) {
+				return false, nil
+			}
+			if err != nil {
+				return false, fmt.Errorf("probe port %d: %w", port, err)
+			}
+		}
+	}
+	return true, nil
+}
+
+func bindOnce(kind int, address syscall.Sockaddr) error {
+	family := syscall.AF_INET
+	if _, ok := address.(*syscall.SockaddrInet6); ok {
+		family = syscall.AF_INET6
+	}
+	fd, err := syscall.Socket(family, kind, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = syscall.Close(fd) }()
+	if family == syscall.AF_INET6 {
+		if err := syscall.SetsockoptInt(fd, syscall.IPPROTO_IPV6, syscall.IPV6_V6ONLY, 1); err != nil {
+			return err
+		}
+	}
+	return syscall.Bind(fd, address)
 }
 
 func (c darwinCollector) lsofSockets(ctx context.Context) ([]Socket, error) {
@@ -57,22 +151,6 @@ func (c darwinCollector) lsofSockets(ctx context.Context) ([]Socket, error) {
 	return sockets, nil
 }
 
-func (c darwinCollector) netstatSockets(ctx context.Context) ([]Socket, error) {
-	var sockets []Socket
-	for _, protocol := range []string{"tcp", "udp"} {
-		out, err := c.runner.Run(ctx, "netstat", "-an", "-p", protocol)
-		if err != nil {
-			return nil, fmt.Errorf("list %s sockets with netstat: %w", protocol, err)
-		}
-		parsed, err := parseNetstat(out)
-		if err != nil {
-			return nil, fmt.Errorf("parse netstat %s output: %w", protocol, err)
-		}
-		sockets = append(sockets, parsed...)
-	}
-	return sockets, nil
-}
-
 // isLsofNothingFound reports whether err is lsof's regular "no match" exit.
 // A missing binary, a timeout or any other failure is a real error.
 func isLsofNothingFound(err error) bool {
@@ -80,9 +158,9 @@ func isLsofNothingFound(err error) bool {
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == lsofNothingFoundExitCode
 }
 
-// mergeSockets prefers lsof entries: a netstat listener is dropped when lsof
+// mergeSockets prefers lsof entries: a kernel listener is dropped when lsof
 // already reported a listener on the same protocol, port and address (all
-// wildcards count as one address). Remaining netstat entries keep PID 0.
+// wildcards count as one address). Remaining kernel entries keep PID 0.
 func mergeSockets(owned, visible []Socket) []Socket {
 	type listenerKey struct {
 		protocol Protocol

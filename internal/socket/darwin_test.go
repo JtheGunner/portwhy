@@ -5,68 +5,53 @@ package socket
 import (
 	"context"
 	"errors"
+	"net"
 	"os/exec"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/JtheGunner/portwhy/internal/execx"
 )
 
-const (
-	lsofCommand       = "lsof -nP -iTCP -sTCP:LISTEN -iUDP -F pPn"
-	netstatTCPCommand = "netstat -an -p tcp"
-	netstatUDPCommand = "netstat -an -p udp"
-)
+const lsofCommand = "lsof -nP -iTCP -sTCP:LISTEN -iUDP -F pPn"
 
-func fakeRunner(lsofOut, tcpOut, udpOut string) *execx.Fake {
-	return &execx.Fake{Responses: map[string][]byte{
-		lsofCommand:       []byte(lsofOut),
-		netstatTCPCommand: []byte(tcpOut),
-		netstatUDPCommand: []byte(udpOut),
-	}}
+// fakeCollector answers lsof with lsofOut and the two socket lists with tcp
+// and udp.
+func fakeCollector(lsofOut string, tcp, udp []byte) darwinCollector {
+	return darwinCollector{
+		runner: &execx.Fake{Responses: map[string][]byte{lsofCommand: []byte(lsofOut)}},
+		sysctl: func(name string) ([]byte, error) {
+			if name == "net.inet.tcp.pcblist_n" {
+				return tcp, nil
+			}
+			return udp, nil
+		},
+	}
 }
 
-func TestDarwinCollector_NetstatOnlyListenerKeepsPIDZero(t *testing.T) {
-	r := fakeRunner("", "tcp4       0      0  *.3000                 *.*                    LISTEN\n", "")
+func listening(port uint16, addr ...byte) []byte {
+	return append(pcb(port, 0, 1, addr...), tcpcb(1)...)
+}
 
-	got, err := NewDarwinCollector(r).Sockets(context.Background())
+func TestDarwinCollector_KernelOnlyListenerKeepsPIDZero(t *testing.T) {
+	got, err := fakeCollector("", pcblist(listening(3000)), pcblist()).Sockets(context.Background())
 	if err != nil {
 		t.Fatalf("Sockets: %v", err)
 	}
-
-	want := []Socket{sock(3000, TCP, "0.0.0.0", Listen, 0)}
-	if !slices.Equal(got, want) {
+	if want := []Socket{sock(3000, TCP, "0.0.0.0", Listen, 0)}; !slices.Equal(got, want) {
 		t.Errorf("Sockets() = %v, want %v", got, want)
 	}
 }
 
-func TestDarwinCollector_DualStackIsOneSocket(t *testing.T) {
-	lsofOut := "p1642\nf6\nPTCP\nn*:8123\nf7\nPTCP\nn[::]:8123\n"
-	tcpOut := "tcp46      0      0  *.8123                 *.*                    LISTEN\n"
-
-	got, err := NewDarwinCollector(fakeRunner(lsofOut, tcpOut, "")).Sockets(context.Background())
-	if err != nil {
-		t.Fatalf("Sockets: %v", err)
-	}
-
-	want := []Socket{sock(8123, TCP, "0.0.0.0", Listen, 1642)}
-	if !slices.Equal(got, want) {
-		t.Errorf("Sockets() = %v, want %v", got, want)
-	}
-}
-
-func TestDarwinCollector_LsofEntryWinsOverNetstat(t *testing.T) {
+func TestDarwinCollector_LsofEntryWinsOverKernelList(t *testing.T) {
 	lsofOut := "p77\nPTCP\nn127.0.0.1:5000\n"
-	tcpOut := "tcp4       0      0  127.0.0.1.5000         *.*                    LISTEN\n" +
-		"tcp4       0      0  *.5001                 *.*                    LISTEN\n"
+	tcp := pcblist(listening(5000, 127, 0, 0, 1), listening(5001))
 
-	got, err := NewDarwinCollector(fakeRunner(lsofOut, tcpOut, "")).Sockets(context.Background())
+	got, err := fakeCollector(lsofOut, tcp, pcblist()).Sockets(context.Background())
 	if err != nil {
 		t.Fatalf("Sockets: %v", err)
 	}
-
 	want := []Socket{
 		sock(5000, TCP, "127.0.0.1", Listen, 77),
 		sock(5001, TCP, "0.0.0.0", Listen, 0),
@@ -76,41 +61,22 @@ func TestDarwinCollector_LsofEntryWinsOverNetstat(t *testing.T) {
 	}
 }
 
-func TestDarwinCollector_TimeWaitIsKept(t *testing.T) {
-	tcpOut := "tcp4       0      0  127.0.0.1.65066        127.0.0.1.5037         TIME_WAIT\n"
-
-	got, err := NewDarwinCollector(fakeRunner("", tcpOut, "")).Sockets(context.Background())
-	if err != nil {
-		t.Fatalf("Sockets: %v", err)
-	}
-
-	want := []Socket{sock(65066, TCP, "127.0.0.1", TimeWait, 0)}
-	if !slices.Equal(got, want) {
-		t.Errorf("Sockets() = %v, want %v", got, want)
+func TestDarwinCollector_EmptyKernelListIsRestricted(t *testing.T) {
+	got, err := fakeCollector("", pcblist(), pcblist()).Sockets(context.Background())
+	if !errors.Is(err, ErrRestricted) || len(got) != 0 {
+		t.Fatalf("Sockets() = %v, %v, want nothing and ErrRestricted", got, err)
 	}
 }
 
-func TestDarwinCollector_RealFixtures(t *testing.T) {
-	r := fakeRunner(
-		string(readFixture(t, "lsof_listen.txt")),
-		string(readFixture(t, "netstat_tcp.txt")),
-		string(readFixture(t, "netstat_udp.txt")),
-	)
+func TestDarwinCollector_MissingLsofListenerIsRestricted(t *testing.T) {
+	lsofOut := "p9\nPTCP\nn*:4000\n"
 
-	got, err := NewDarwinCollector(r).Sockets(context.Background())
-	if err != nil {
-		t.Fatalf("Sockets: %v", err)
+	got, err := fakeCollector(lsofOut, pcblist(listening(5001)), pcblist()).Sockets(context.Background())
+	if !errors.Is(err, ErrRestricted) {
+		t.Fatalf("error = %v, want ErrRestricted", err)
 	}
-
-	for _, want := range []Socket{
-		sock(49154, TCP, "0.0.0.0", Listen, 1113),
-		sock(3000, TCP, "0.0.0.0", Listen, 0),
-		sock(22, TCP, "0.0.0.0", Listen, 0),
-		sock(7679, TCP, "::1", Listen, 1420),
-	} {
-		if !containsSocket(got, want) {
-			t.Errorf("missing %v in %v", want, got)
-		}
+	if !containsSocket(got, sock(4000, TCP, "0.0.0.0", Listen, 9)) {
+		t.Errorf("Sockets() = %v, want the lsof listener", got)
 	}
 }
 
@@ -125,24 +91,11 @@ func exitError(t *testing.T, code string) error {
 	return err
 }
 
-func TestDarwinCollector_LsofExitOneWithEmptyOutputIsNotAnError(t *testing.T) {
-	r := fakeRunner("", "tcp4       0      0  *.3000                 *.*                    LISTEN\n", "")
-	r.Errors = map[string]error{lsofCommand: exitError(t, "1")}
+func TestDarwinCollector_LsofExitOneKeepsOutput(t *testing.T) {
+	c := fakeCollector("p9\nPTCP\nn*:4000\n", pcblist(listening(4000)), pcblist())
+	c.runner.(*execx.Fake).Errors = map[string]error{lsofCommand: exitError(t, "1")}
 
-	got, err := NewDarwinCollector(r).Sockets(context.Background())
-	if err != nil {
-		t.Fatalf("Sockets: %v", err)
-	}
-	if want := []Socket{sock(3000, TCP, "0.0.0.0", Listen, 0)}; !slices.Equal(got, want) {
-		t.Errorf("Sockets() = %v, want %v", got, want)
-	}
-}
-
-func TestDarwinCollector_LsofExitOneKeepsPartialOutput(t *testing.T) {
-	r := fakeRunner("p9\nPTCP\nn*:4000\n", "", "")
-	r.Errors = map[string]error{lsofCommand: exitError(t, "1")}
-
-	got, err := NewDarwinCollector(r).Sockets(context.Background())
+	got, err := c.Sockets(context.Background())
 	if err != nil {
 		t.Fatalf("Sockets: %v", err)
 	}
@@ -151,38 +104,50 @@ func TestDarwinCollector_LsofExitOneKeepsPartialOutput(t *testing.T) {
 	}
 }
 
-func TestDarwinCollector_LsofMissingIsAnError(t *testing.T) {
-	r := fakeRunner("", "", "")
-	r.Errors = map[string]error{lsofCommand: exec.ErrNotFound}
+func TestDarwinCollector_LsofFailureIsAnError(t *testing.T) {
+	for name, failure := range map[string]error{"missing": exec.ErrNotFound, "exit status 2": exitError(t, "2")} {
+		c := fakeCollector("", pcblist(), pcblist())
+		c.runner.(*execx.Fake).Errors = map[string]error{lsofCommand: failure}
 
-	_, err := NewDarwinCollector(r).Sockets(context.Background())
-	if !errors.Is(err, exec.ErrNotFound) {
-		t.Fatalf("error = %v, want one wrapping exec.ErrNotFound", err)
+		if _, err := c.Sockets(context.Background()); !errors.Is(err, failure) {
+			t.Errorf("%s: error = %v, want one wrapping %v", name, err, failure)
+		}
 	}
 }
 
-func TestDarwinCollector_LsofOtherExitCodeIsAnError(t *testing.T) {
-	r := fakeRunner("", "", "")
-	r.Errors = map[string]error{lsofCommand: exitError(t, "2")}
-
-	if _, err := NewDarwinCollector(r).Sockets(context.Background()); err == nil {
-		t.Fatal("Sockets returned nil error for lsof exit status 2")
-	}
-}
-
-func TestDarwinCollector_NetstatFailureIsAnError(t *testing.T) {
+func TestDarwinCollector_UnreadableListIsAnError(t *testing.T) {
 	boom := errors.New("boom")
-	r := fakeRunner("", "", "")
-	r.Errors = map[string]error{netstatTCPCommand: boom}
+	c := fakeCollector("", pcblist(), pcblist())
+	c.sysctl = func(string) ([]byte, error) { return nil, boom }
+	if _, err := c.Sockets(context.Background()); !errors.Is(err, boom) {
+		t.Errorf("error = %v, want one wrapping boom", err)
+	}
 
-	_, err := NewDarwinCollector(r).Sockets(context.Background())
-	if !errors.Is(err, boom) || !strings.Contains(err.Error(), "netstat") {
-		t.Fatalf("error = %v, want one wrapping boom and naming netstat", err)
+	_, err := fakeCollector("", []byte("junk"), pcblist()).Sockets(context.Background())
+	if err == nil || errors.Is(err, ErrRestricted) {
+		t.Errorf("error = %v, want a parse error", err)
 	}
 }
 
 func TestDarwinCollector_MalformedLsofOutputIsAnError(t *testing.T) {
-	if _, err := NewDarwinCollector(fakeRunner("n*:80\n", "", "")).Sockets(context.Background()); err == nil {
+	if _, err := fakeCollector("n*:80\n", pcblist(), pcblist()).Sockets(context.Background()); err == nil {
 		t.Fatal("Sockets returned nil error for malformed lsof output")
+	}
+}
+
+func TestDarwinCollector_ProbeFreeSeesLoopbackListener(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := uint16(l.Addr().(*net.TCPAddr).Port)
+	c := darwinCollector{}
+
+	if free, err := c.ProbeFree(port); err != nil || free {
+		t.Errorf("ProbeFree while listening = %v, %v, want false", free, err)
+	}
+	_ = l.Close()
+	if free, err := c.ProbeFree(port); err != nil || !free {
+		t.Errorf("ProbeFree after close = %v, %v, want true", free, err)
 	}
 }
