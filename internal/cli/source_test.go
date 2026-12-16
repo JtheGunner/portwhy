@@ -142,16 +142,180 @@ func TestRun_UnknownSourceWithNothingListeningSaysNone(t *testing.T) {
 }
 
 func TestRun_ExplicitPortNotMatchingFilterIsNotReportedFree(t *testing.T) {
-	// Port 3000 is busy, just not by docker. Showing ":3000 free" would be a lie.
-	d, stdout, _ := mixedDeps()
+	// Port 3000 is busy, just not by docker. Showing ":3000 free" would be a lie,
+	// and so would exit 1, which means that the requested ports are free.
+	d, stdout, stderr := mixedDeps()
 
 	got := Run(context.Background(), d, []string{"3000"}, Flags{Source: []string{"docker"}})
 
-	if got != 1 {
-		t.Errorf("exit = %d, want 1", got)
+	if got != 0 {
+		t.Errorf("exit = %d, want 0", got)
 	}
-	if strings.Contains(stdout.String(), "free") {
-		t.Errorf("stdout = %q, want the port not reported as free", stdout.String())
+	if want := ":3000 is busy, but not held by docker.\n"; stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", stdout.String(), want)
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty", stderr.String())
+	}
+}
+
+func TestRun_SourceFilterExitAndMessageFollowOccupancy(t *testing.T) {
+	const hiddenRange = "No busy ports from launchd; busy ports held by other sources are hidden.\n"
+	tests := []struct {
+		name    string
+		args    []string
+		sources []string
+		exit    int
+		stdout  string
+	}{
+		{
+			name: "free named port stays exit 1 and is not shown as free",
+			args: []string{"9999"}, sources: []string{"docker"},
+			exit: 1, stdout: "No busy ports from docker.\n",
+		},
+		{
+			name: "every given source is named",
+			args: []string{"3000"}, sources: []string{"launchd", "systemd"},
+			exit: 0, stdout: ":3000 is busy, but not held by launchd, systemd.\n",
+		},
+		{
+			name: "one line per hidden named port",
+			args: []string{"5432", "3000", "9999"}, sources: []string{"launchd"},
+			exit: 0, stdout: ":3000 is busy, but not held by launchd.\n:5432 is busy, but not held by launchd.\n",
+		},
+		{
+			name: "range with only hidden busy ports",
+			args: []string{"3000-9000"}, sources: []string{"launchd"},
+			exit: 0, stdout: hiddenRange,
+		},
+		{
+			name: "range next to a free named port",
+			args: []string{"9999", "3000-3010"}, sources: []string{"launchd"},
+			exit: 0, stdout: hiddenRange,
+		},
+		{
+			name: "range summary follows the named port note",
+			args: []string{"3000", "5000-9000"}, sources: []string{"launchd"},
+			exit: 0, stdout: ":3000 is busy, but not held by launchd.\n" + hiddenRange,
+		},
+		{
+			name: "no range summary when every hidden port has its own note",
+			args: []string{"3000", "2999-3001"}, sources: []string{"launchd"},
+			exit: 0, stdout: ":3000 is busy, but not held by launchd.\n",
+		},
+		{
+			name: "free range",
+			args: []string{"9000-9010"}, sources: []string{"launchd"},
+			exit: 1, stdout: "No busy ports from launchd.\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d, stdout, stderr := mixedDeps()
+
+			got := Run(context.Background(), d, tt.args, Flags{Source: tt.sources})
+
+			if got != tt.exit {
+				t.Errorf("exit = %d, want %d", got, tt.exit)
+			}
+			if stdout.String() != tt.stdout {
+				t.Errorf("stdout = %q, want %q", stdout.String(), tt.stdout)
+			}
+			if stderr.Len() != 0 {
+				t.Errorf("stderr = %q, want empty", stderr.String())
+			}
+		})
+	}
+}
+
+func TestRun_HiddenNamedPortIsNotedAfterTheShownPorts(t *testing.T) {
+	d, stdout, _ := mixedDeps()
+
+	got := Run(context.Background(), d, []string{"3000", "5432"}, Flags{Source: []string{"docker"}})
+
+	if got != 0 {
+		t.Errorf("exit = %d, want 0", got)
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "5432") || !strings.HasSuffix(out, ":3000 is busy, but not held by docker.\n") {
+		t.Errorf("stdout = %q, want port 5432 followed by the note for 3000", out)
+	}
+}
+
+func TestRun_RangeWithFindingsDoesNotNoteHiddenPorts(t *testing.T) {
+	d, stdout, stderr := mixedDeps()
+
+	got := Run(context.Background(), d, []string{"3000-9000"}, Flags{Source: []string{"docker"}})
+
+	if got != 0 {
+		t.Errorf("exit = %d, want 0", got)
+	}
+	for _, out := range []string{stdout.String(), stderr.String()} {
+		if strings.Contains(out, "hidden") || strings.Contains(out, "not held by") {
+			t.Errorf("output = %q, want no note next to findings", out)
+		}
+	}
+}
+
+func TestRun_HiddenPortNoteGoesToStderrForMachineOutput(t *testing.T) {
+	const note = ":3000 is busy, but not held by docker.\n"
+	tests := []struct {
+		name   string
+		flags  Flags
+		stdout string
+	}{
+		{name: "json", flags: Flags{JSON: true}, stdout: "{\n  \"version\": 1,\n  \"ports\": []\n}\n"},
+		{name: "plain", flags: Flags{Plain: true}, stdout: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d, stdout, stderr := mixedDeps()
+			tt.flags.Source = []string{"docker"}
+
+			got := Run(context.Background(), d, []string{"3000"}, tt.flags)
+
+			if got != 0 {
+				t.Errorf("exit = %d, want 0", got)
+			}
+			if stdout.String() != tt.stdout {
+				t.Errorf("stdout = %q, want %q", stdout.String(), tt.stdout)
+			}
+			if stderr.String() != note {
+				t.Errorf("stderr = %q, want %q", stderr.String(), note)
+			}
+		})
+	}
+}
+
+func TestRun_KillLeavesPortsOfOtherSourcesAlone(t *testing.T) {
+	term := &fakeTerminator{describe: "kill -TERM 42"}
+	d, stdout, _ := mixedDeps()
+	d.Detector = portDetector{
+		sources:     map[uint16]detect.Source{3000: detect.SourceProcess},
+		terminators: map[uint16]kill.Terminator{3000: term},
+	}
+
+	got := Run(context.Background(), d, []string{"3000"}, Flags{Kill: true, Yes: true, Source: []string{"docker"}})
+
+	if got != 0 {
+		t.Errorf("exit = %d, want 0", got)
+	}
+	if term.calls != 0 {
+		t.Errorf("terminator calls = %d, want 0", term.calls)
+	}
+	if want := ":3000 is busy, but not held by docker.\n"; stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", stdout.String(), want)
+	}
+}
+
+func TestRun_KillFailureWinsOverHiddenPort(t *testing.T) {
+	// 5432 has no terminator, so stopping it fails; 3000 is hidden by the filter.
+	d, _, _ := mixedDeps()
+
+	got := Run(context.Background(), d, []string{"3000", "5432"}, Flags{Kill: true, Yes: true, Source: []string{"docker"}})
+
+	if got != 3 {
+		t.Errorf("exit = %d, want 3", got)
 	}
 }
 

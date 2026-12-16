@@ -84,6 +84,17 @@ $ portwhy --expanded
 
 The hint under the all-ports overview names the sources currently in use, so you can see what to filter by. `--source` accepts `docker`, `systemd`, `launchd` and `process` (a plain process without a service). Repeat the flag or separate values with commas to combine them. With `--kill`, the filter also limits which ports are stopped.
 
+The filter never turns a busy port into a free one. If you name a port that only other sources hold, portwhy says so, stops nothing on it and exits with `0` (unless another stop fails):
+
+```text
+$ portwhy 3000 --source docker
+:3000 is busy, but not held by docker.
+```
+
+If no port matches at all, but a range holds busy ports of other sources, portwhy also prints `No busy ports from docker; busy ports held by other sources are hidden.` With `--json` and `--plain`, these notes go to stderr, and stdout does not list the hidden ports. Empty output therefore does not mean that a port is free; check the exit code.
+
+Without `sudo`, the owner of some ports is not visible. portwhy then counts such a port as `process`, so `--source systemd` or `--source launchd` can report it as not held by that source although a unit or job holds it. Run with `sudo` to filter reliably.
+
 A named port gets a detailed block that names the service, lists its facts and shows how it would be stopped. A free port says so:
 
 ```text
@@ -125,7 +136,7 @@ With `--kill`, every port gets a status line (`✓` stopped, `ℹ` left untouche
 | 5 | source that explained the socket (`docker`, `systemd`, `launchd`, `process`) | `docker` |
 | 6 | process name (`-` if the owner is not visible) | `postgres` |
 
-Lines are ordered by port, protocol, address and PID. A socket with a hidden owner gets its own line. A port with no listener prints nothing. Exit codes are unchanged, and `--plain` cannot be combined with `--json` (exit code 2).
+Lines are ordered by port, protocol, address and PID. A socket with a hidden owner gets its own line. A port with no listener prints nothing, and neither does a port that `--source` hides. Exit codes are unchanged, and `--plain` cannot be combined with `--json` (exit code 2).
 
 ```bash
 portwhy --plain | awk -F'\t' '$5 == "docker" { print $1 }'
@@ -156,7 +167,7 @@ portwhy --plain | awk -F'\t' '$5 == "docker" { print $1 }'
 | Code | Meaning |
 | :-: | --- |
 | `0` | at least one busy port was explained and nothing failed |
-| `1` | all requested ports are free |
+| `1` | all requested ports are free (without port arguments: no busy port to list) |
 | `2` | error (invalid input, unreadable data, unsupported OS) |
 | `3` | a kill failed |
 | `130` | `--kill` was interrupted with Ctrl-C |
@@ -164,6 +175,8 @@ portwhy --plain | awk -F'\t' '$5 == "docker" { print $1 }'
 When several apply, the precedence is `130` > `2` > `3` > `0` > `1`.
 
 After Ctrl-C during `--kill`, portwhy prints `portwhy: interrupted; no further signals sent` on stderr. Ports finished before keep their status lines and the `Result` box.
+
+With port arguments (single ports or ranges), `0` and `1` follow the real occupancy, also with `--source`: a port that another source holds is busy, so the exit code is `0`. The exception is a run without port arguments: `portwhy --source docker` exits with `1` and prints `No busy ports from docker.` when no port of that source is busy, even if other ports are.
 
 ---
 
