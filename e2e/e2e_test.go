@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -215,6 +216,36 @@ func TestE2E_DryRunLeavesProcessAlive(t *testing.T) {
 	}
 	if canListen(port) {
 		t.Errorf("port %d became free during --dry-run", port)
+	}
+}
+
+var uptimeDetail = regexp.MustCompile("(\"key\": \"Uptime\",\\s*\"value\": )\"[^\"]*\"")
+
+func TestE2E_SameFactsInEveryLocale(t *testing.T) {
+	port, _ := startListener(t)
+	run := func(t *testing.T, locale string, args ...string) string {
+		t.Helper()
+		t.Setenv("LC_ALL", locale)
+		stdout, stderr, code := portwhy(t, append([]string{strconv.Itoa(port)}, args...)...)
+		if code != 0 {
+			t.Fatalf("exit code = %d with LC_ALL=%s, want 0\nstderr: %s", code, locale, stderr)
+		}
+		// The uptime grows between two runs.
+		return uptimeDetail.ReplaceAllString(stdout, "${1}")
+	}
+
+	for name, args := range map[string][]string{
+		"explain": {"--json"},
+		"dry run": {"-k", "-y", "--dry-run", "--json"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			want := run(t, "en_US.UTF-8", args...)
+			for _, locale := range []string{"de_CH.UTF-8", "fr_CH.UTF-8"} {
+				if got := run(t, locale, args...); got != want {
+					t.Errorf("output with LC_ALL=%s:\n%s\nwant:\n%s", locale, got, want)
+				}
+			}
+		})
 	}
 }
 

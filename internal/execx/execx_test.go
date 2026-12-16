@@ -155,3 +155,28 @@ func TestFake_RecordsCallsInOrder(t *testing.T) {
 		t.Errorf("Calls() = %v, want %v", f.Calls(), want)
 	}
 }
+
+// Parsers expect untranslated dates and unescaped non-ASCII text, whatever
+// locale the user runs portwhy in.
+func TestRunner_SetsParseableLocaleForCommands(t *testing.T) {
+	for _, userLocale := range []string{"de_CH.UTF-8", "fr_CH.UTF-8", "C"} {
+		t.Run(userLocale, func(t *testing.T) {
+			t.Setenv("LC_ALL", userLocale)
+			t.Setenv("LC_TIME", userLocale)
+			t.Setenv("LC_CTYPE", userLocale)
+			t.Setenv("PORTWHY_TEST_MARKER", "kept")
+
+			out, err := NewRunner(5*time.Second).Run(context.Background(), "env")
+			if err != nil {
+				t.Fatalf("Run returned error: %v", err)
+			}
+
+			env := strings.Split(string(out), "\n")
+			for _, want := range []string{"LC_ALL=", "LC_TIME=C", "LC_CTYPE=UTF-8", "PORTWHY_TEST_MARKER=kept"} {
+				if !slices.Contains(env, want) {
+					t.Errorf("command environment lacks %q", want)
+				}
+			}
+		})
+	}
+}
