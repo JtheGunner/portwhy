@@ -59,6 +59,7 @@ type blockKey struct {
 	addr   netip.Addr
 	source detect.Source
 	title  string
+	named  bool
 }
 
 // textLimit is the width long values are shortened or wrapped to; 0 means
@@ -91,7 +92,7 @@ func writeDetail(b *strings.Builder, r report.PortReport, opts Options) {
 	var order []blockKey
 	blocks := map[blockKey][]report.Finding{}
 	for _, f := range r.Findings {
-		k := blockKey{f.Socket.Port, f.Socket.Protocol, f.Socket.Addr, f.Explanation.Source, f.Explanation.Title}
+		k := blockKey{f.Socket.Port, f.Socket.Protocol, f.Socket.Addr, f.Explanation.Source, f.Explanation.Title, f.Explanation.TitleNamesCause}
 		if _, ok := blocks[k]; !ok {
 			order = append(order, k)
 		}
@@ -227,7 +228,7 @@ func pidOf(f report.Finding) int {
 func headline(f report.Finding) string {
 	title := textutil.Clean(f.Explanation.Title)
 	switch {
-	case f.Explanation.Source != detect.SourceProcess && title != "":
+	case (f.Explanation.Source != detect.SourceProcess || f.Explanation.TitleNamesCause) && title != "":
 		return title
 	case f.Process != nil:
 		return fmt.Sprintf("%s (PID %d)", textutil.Clean(f.Process.Name), f.Process.PID)
@@ -244,7 +245,8 @@ func blockFacts(findings []report.Finding) []fact {
 	primary := findings[0]
 	var facts []fact
 
-	if p := primary.Process; p != nil && (primary.Explanation.Source != detect.SourceProcess || len(findings) > 1) {
+	titled := primary.Explanation.Source != detect.SourceProcess || primary.Explanation.TitleNamesCause
+	if p := primary.Process; p != nil && (titled || len(findings) > 1) {
 		value := fmt.Sprintf("%s (PID %d)", textutil.Clean(p.Name), p.PID)
 		if n := len(findings) - 1; n > 0 {
 			value += fmt.Sprintf(" +%d more", n)

@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "ports": [
+    {
+      "port": 5173,
+      "state": "busy",
+      "findings": [
+        {
+          "protocol": "tcp",
+          "address": "127.0.0.1",
+          "pid": 4711,
+          "process": {
+            "pid": 4711,
+            "ppid": 1,
+            "name": "node",
+            "cmdline": [
+              "node",
+              "node_modules/.bin/vite"
+            ],
+            "user": "dev",
+            "cwd": "/srv/shop",
+            "ancestors": []
+          },
+          "source": "process",
+          "title": "Vite \"shop\"",
+          "details": [
+            {
+              "key": "Command",
+              "value": "node node_modules/.bin/vite"
+            },
+            {
+              "key": "User",
+              "value": "dev"
+            },
+            {
+              "key": "Cwd",
+              "value": "/srv/shop"
+            },
+            {
+              "key": "Framework",
+              "value": "Vite"
+            },
+            {
+              "key": "Project",
+              "value": "/srv/shop"
+            },
+            {
+              "key": "Branch",
+              "value": "feat/cart"
+            }
+          ],
+          "hints": [],
+          "advice": [],
+          "terminate": {
+            "command": "kill 4711"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+[
+  {"name": "artisan serve", "cmdline": ["php", "artisan", "serve"], "want": "Laravel", "public": true},
+  {"name": "versioned php with ini flag", "cmdline": ["/usr/bin/php8.3", "-d", "memory_limit=1G", "/srv/shop/artisan", "serve", "--port=8000"], "want": "Laravel", "public": true},
+  {"name": "server child", "cmdline": ["/opt/homebrew/bin/php", "-S", "127.0.0.1:8000", "/srv/shop/vendor/laravel/framework/src/Illuminate/Foundation/Console/../resources/server.php"], "want": "Laravel", "public": true},
+  {"name": "server child with a space in the path", "cmdline": ["php", "-S", "127.0.0.1:8000", "/srv/My", "Shop/vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php"], "want": "Laravel", "public": true},
+  {"name": "own router script", "cmdline": ["php", "-S", "127.0.0.1:8000", "/srv/shop/server.php"], "want": ""},
+  {"name": "plain built-in server", "cmdline": ["php", "-S", "127.0.0.1:8000"], "want": ""},
+  {"name": "other artisan command", "cmdline": ["php", "artisan", "queue:work"], "want": ""}
+]

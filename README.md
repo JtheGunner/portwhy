@@ -26,7 +26,7 @@ One command that explains who holds a port and stops it the right way.
 When a server fails with `address already in use`, you normally combine `lsof` or `ss`, `docker ps`, `systemctl` and `ps` to find out who is responsible. `portwhy` answers it in one step: it follows the chain from the port to the process, its parents, and the container or service behind it — then offers to stop the cause, never silently.
 
 ```text
- port ──▶ process ──▶ parents ──▶ Docker │ systemd │ launchd │ plain process
+ port ──▶ process ──▶ parents ──▶ Docker │ systemd │ launchd │ dev server │ plain process
                                               │
                           explanation + advice ──▶ [--kill] stop it, then verify the port is free
 ```
@@ -144,6 +144,25 @@ Lines are ordered by port, protocol, address and PID. A socket with a hidden own
 ```bash
 portwhy --plain | awk -F'\t' '$5 == "docker" { print $1 }'
 ```
+
+---
+
+## 🧭 Development servers
+
+A plain process that is a known development server is named after its framework and project, for example `Vite "shop"`. The detailed view also shows the project folder and the Git branch. It is stopped with a signal like any other process, and its source stays `process`.
+
+| | Framework | Recognised command |
+| :-: | --- | --- |
+| ⚡ | Vite | the `vite` script or binary |
+| ▲ | Next.js | `next dev`, `next start`, `next-server` |
+| 🎸 | Django | `manage.py runserver`, `django-admin runserver` |
+| 💎 | Rails | `rails server`, `rails s`, and `puma` in a Rails application folder |
+| 🐘 | Laravel | `artisan serve` and the PHP server it starts |
+| 🐍 | http.server | `python -m http.server` |
+
+The project folder is the nearest folder at or above the working directory that holds a Git repository (the home folder does not count), otherwise the working directory itself. The branch is read from the repository files; a detached HEAD shows the short commit hash. portwhy never runs `git` or anything from the project.
+
+Anything else stays a plain process, including on macOS a script whose path contains spaces. A project folder or branch that cannot be read is left out.
 
 ---
 
