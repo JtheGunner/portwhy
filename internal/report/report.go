@@ -22,6 +22,9 @@ type Finding struct {
 	Process     *proc.Process
 	Explanation detect.Explanation
 	Advice      []advise.Advice
+	// Blocked says why nothing portwhy could run would free this socket: a
+	// service manager holds it. It is empty otherwise.
+	Blocked string
 }
 
 // PortReport is the result for one port. A port without findings is free;
@@ -80,6 +83,8 @@ func (s Service) Explain(ctx context.Context, ports []uint16) ([]PortReport, err
 		goos = runtime.GOOS
 	}
 
+	s.Procs = s.runReader(ctx, ports, all)
+
 	reports := make([]PortReport, 0, len(ports))
 	for _, port := range ports {
 		r := PortReport{Port: port}
@@ -101,6 +106,7 @@ func (s Service) Explain(ctx context.Context, ports []uint16) ([]PortReport, err
 				r.Findings = append(r.Findings, f)
 			}
 		}
+		guardManagers(r.Findings)
 		if len(r.Findings) == 0 && timeWait != nil {
 			r.TimeWaitOnly = true
 			r.Advice = advise.Advise(advise.Input{GOOS: goos, Socket: *timeWait, All: all})
@@ -108,6 +114,27 @@ func (s Service) Explain(ctx context.Context, ports []uint16) ([]PortReport, err
 		reports = append(reports, r)
 	}
 	return reports, restricted
+}
+
+// runReader returns the reader for this run: a snapshot of the owners of the
+// listening sockets on ports (sorted) if Procs can take one, else Procs itself.
+// Terminators keep their own reader and so always look at the process afresh.
+func (s Service) runReader(ctx context.Context, ports []uint16, all []socket.Socket) proc.Reader {
+	snapshotter, ok := s.Procs.(proc.Snapshotter)
+	if !ok {
+		return s.Procs
+	}
+	var pids []int
+	for _, sk := range all {
+		if _, wanted := slices.BinarySearch(ports, sk.Port); wanted && sk.State == socket.Listen && sk.PID != 0 {
+			pids = append(pids, sk.PID)
+		}
+	}
+	if len(pids) == 0 {
+		return s.Procs
+	}
+	slices.Sort(pids)
+	return snapshotter.Snapshot(ctx, slices.Compact(pids))
 }
 
 func (s Service) finding(ctx context.Context, d detect.Detector, goos string, sk socket.Socket, all []socket.Socket) (Finding, error) {

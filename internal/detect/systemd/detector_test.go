@@ -387,7 +387,7 @@ func TestDetector_RoleFollowsProcess(t *testing.T) {
 	for _, d := range got.Details {
 		keys = append(keys, d.Key)
 	}
-	want := []string{"Scope", "Process", "Role", "Uptime"}
+	want := []string{"Scope", "Process", "Role", "Uptime", "Since"}
 	if strings.Join(keys, ",") != strings.Join(want, ",") {
 		t.Errorf("detail keys = %v, want %v", keys, want)
 	}
@@ -416,5 +416,36 @@ func TestDetector_ShowFailureFallsBack(t *testing.T) {
 
 	if ok || got != nil {
 		t.Errorf("Detect() = %v, %v, want no match", got, ok)
+	}
+}
+
+// facts fills p with everything a service explanation should repeat.
+func facts(p *proc.Process) *proc.Process {
+	p.Cmdline = []string{"server", "--port", "3000"}
+	p.User = "www"
+	p.Cwd = "/srv/app"
+	p.Ancestors = []proc.Ancestor{{PID: 1, Name: "init"}}
+	return p
+}
+
+func TestDetector_ExplainsProcessFacts(t *testing.T) {
+	p := facts(process(systemCgroup))
+
+	got, ok := newTestDetector(showRunner(showSystem, "no"), &execx.Fake{}, 0).Detect(context.Background(), testSocket, p)
+
+	if !ok {
+		t.Fatal("Detect() did not match")
+	}
+	want := map[string]string{
+		"Command":    "server --port 3000",
+		"User":       "www",
+		"Cwd":        "/srv/app",
+		"Started by": p.Name + " ← init",
+		"Since":      p.Started.Local().Format("2006-01-02 15:04"),
+	}
+	for k, v := range want {
+		if g := detail(got.Details, k); g != v {
+			t.Errorf("detail %q = %q, want %q", k, g, v)
+		}
 	}
 }

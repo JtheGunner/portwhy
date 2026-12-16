@@ -40,7 +40,7 @@ type row struct {
 	Addr     netip.Addr
 	Ports    []uint16
 	PIDs     []int
-	// Name is the process name of the lowest PID.
+	// Name is the process name of the first PID, the top holder.
 	Name string
 	// Exposed is true when the address accepts connections from the network.
 	Exposed bool
@@ -61,7 +61,7 @@ func buildOverview(reports []report.PortReport) overview {
 		proto socket.Protocol
 		addr  netip.Addr
 	}
-	owners := map[socketKey]map[int]string{}
+	owners := map[socketKey]map[int]report.Finding{}
 	var ov overview
 	for _, r := range reports {
 		for _, f := range r.Findings {
@@ -71,9 +71,9 @@ func buildOverview(reports []report.PortReport) overview {
 			}
 			k := socketKey{groupKey{f.Explanation.Source, f.Explanation.Title, f.Explanation.TitleNamesCause}, f.Socket.Port, f.Socket.Protocol, f.Socket.Addr}
 			if owners[k] == nil {
-				owners[k] = map[int]string{}
+				owners[k] = map[int]report.Finding{}
 			}
-			owners[k][f.Process.PID] = f.Process.Name
+			owners[k][f.Process.PID] = f
 		}
 	}
 
@@ -95,7 +95,11 @@ func buildOverview(reports []report.PortReport) overview {
 		rk := rowKey{k.group, k.proto, k.addr, joinInts(pids)}
 		r, ok := rows[rk]
 		if !ok {
-			r = &row{Protocol: k.proto, Addr: k.addr, PIDs: pids, Name: byPID[pids[0]], Exposed: k.addr.IsUnspecified()}
+			// The row is named after the top holder, so its PID comes first.
+			lead := topHolder(byPID, pids).Process
+			i := slices.Index(pids, lead.PID)
+			pids = slices.Insert(slices.Delete(pids, i, i+1), 0, lead.PID)
+			r = &row{Protocol: k.proto, Addr: k.addr, PIDs: pids, Name: lead.Name, Exposed: k.addr.IsUnspecified()}
 			rows[rk] = r
 		}
 		r.Ports = append(r.Ports, k.port)
@@ -122,6 +126,16 @@ func buildOverview(reports []report.PortReport) overview {
 		return cmp.Or(cmp.Compare(a.Socket.Port, b.Socket.Port), cmp.Compare(a.Socket.Protocol, b.Socket.Protocol), a.Socket.Addr.Compare(b.Socket.Addr))
 	})
 	return ov
+}
+
+// topHolder is the finding a row is named after: the first one --kill would
+// stop, and the lowest PID among equals.
+func topHolder(byPID map[int]report.Finding, pids []int) report.Finding {
+	findings := make([]report.Finding, len(pids))
+	for i, pid := range pids {
+		findings[i] = byPID[pid]
+	}
+	return report.ParentsFirst(findings)[0]
 }
 
 func compareRows(a, b row) int {

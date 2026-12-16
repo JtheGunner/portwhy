@@ -3,7 +3,7 @@
   ℹ  tcp 127.0.0.1
 
      User        jeffry
-     Uptime      6d 1h
+     Uptime      6d 1h (since 2026-11-09 08:30)
      Started by  Antigravity ← launchd
      Command     java -cp
                  /opt/app/lib/dependency-with-a-long-name.jar:/opt/app/lib/depe…
