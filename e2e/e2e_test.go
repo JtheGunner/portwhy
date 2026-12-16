@@ -280,6 +280,15 @@ func TestE2E_CompletionSuggestsBusyPort(t *testing.T) {
 	}
 }
 
+func TestE2E_CompletionOffersNoFlagsAfterDoubleDash(t *testing.T) {
+	before, _, _ := portwhy(t, "__complete", "")
+	after, stderr, code := portwhy(t, "__complete", "--", "")
+
+	if code != 0 || !strings.Contains(before, "--expanded") || strings.Contains(after, "--expanded") {
+		t.Errorf("exit code = %d, want flags before \"--\" only\nbefore: %s\nafter: %s\nstderr: %s", code, before, after, stderr)
+	}
+}
+
 func TestE2E_CompletionScripts(t *testing.T) {
 	for _, shell := range []string{"bash", "zsh", "fish"} {
 		t.Run(shell, func(t *testing.T) {

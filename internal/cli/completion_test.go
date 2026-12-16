@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -27,6 +29,7 @@ func complete(t *testing.T, args ...string) (candidates []string, directive stri
 func completeWith(t *testing.T, d Deps, args ...string) (candidates []string, directive string) {
 	t.Helper()
 	var out bytes.Buffer
+	d.CommandLine = append([]string{"__complete"}, args...)
 	cmd, _ := newRootCmd(d)
 	cmd.SetOut(&out)
 	cmd.SetErr(&bytes.Buffer{})
@@ -240,5 +243,36 @@ func TestCompletion_RestrictedViewSuggestsVisiblePorts(t *testing.T) {
 
 	if want := []string{"3000\tnode (:3000)"}; !slices.Equal(ports(got), want) {
 		t.Errorf("ports = %q, want %q", ports(got), want)
+	}
+}
+
+// After "--" every word is a port argument, so a flag would be rejected.
+func TestCompletion_NoFlagsAfterDoubleDash(t *testing.T) {
+	for _, args := range [][]string{{"--", ""}, {"--", "3000", ""}, {"--kill", "--", ""}} {
+		got, _ := completeWith(t, completionDeps(mixedSockets()), args...)
+
+		if len(flagNames(got)) != 0 {
+			t.Errorf("complete(%q): flags = %v, want none", args, flagNames(got))
+		}
+		if !slices.Contains(got, "8080\tnginx (:8080)") {
+			t.Errorf("complete(%q) = %q, want the ports", args, got)
+		}
+	}
+}
+
+func TestCompletion_DebugFileRecordsThePortQuery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "debug")
+	t.Setenv("BASH_COMP_DEBUG_FILE", path)
+
+	completeWith(t, completionDeps(fakeSockets{sockets: []socket.Socket{listener(3000, 42)}, err: errors.New("lsof broke")}), "")
+
+	log, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"port query took", "1 sockets", "lsof broke"} {
+		if !strings.Contains(string(log), want) {
+			t.Errorf("debug file = %q, want %q in it", log, want)
+		}
 	}
 }

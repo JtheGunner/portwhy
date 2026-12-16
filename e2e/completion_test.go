@@ -96,6 +96,18 @@ func TestE2E_CompletionInShells(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("completion %s: exit code %d: %s", name, code, stderr)
 			}
+			// The completion records its port query here, which tells why
+			// ports are missing when this test fails.
+			debug := filepath.Join(t.TempDir(), "debug")
+			env = append(env, "BASH_COMP_DEBUG_FILE="+debug)
+			t.Cleanup(func() {
+				if !t.Failed() {
+					return
+				}
+				log, err := os.ReadFile(debug)
+				t.Logf("completion debug file (read error: %v):\n%s", err, log)
+			})
+
 			path := filepath.Join(t.TempDir(), "completion")
 			if err := os.WriteFile(path, []byte(script), 0o644); err != nil {
 				t.Fatal(err)
