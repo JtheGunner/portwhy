@@ -29,8 +29,8 @@ var binary string
 // TestMain doubles as the listener helper: when listenEnv is set, the test
 // binary acts as a TCP listener instead of running tests.
 func TestMain(m *testing.M) {
-	if os.Getenv(listenEnv) != "" {
-		runListener()
+	if port := os.Getenv(listenEnv); port != "" {
+		runListener(port)
 		return
 	}
 	os.Exit(runTests(m))
@@ -54,10 +54,10 @@ func runTests(m *testing.M) int {
 	return m.Run()
 }
 
-// runListener listens on an OS-chosen loopback port, prints the port and
-// blocks until it is killed.
-func runListener() {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+// runListener listens on the given loopback port (0: chosen by the OS), prints
+// the port and blocks until it is killed.
+func runListener(port string) {
+	l, err := net.Listen("tcp", "127.0.0.1:"+port)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
@@ -76,8 +76,14 @@ func runListener() {
 // port and PID. The child is always killed on cleanup.
 func startListener(t *testing.T) (port int, pid int) {
 	t.Helper()
+	return startListenerOn(t, 0)
+}
+
+// startListenerOn is startListener for a fixed port.
+func startListenerOn(t *testing.T, want int) (port int, pid int) {
+	t.Helper()
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), listenEnv+"=1")
+	cmd.Env = append(os.Environ(), listenEnv+"="+strconv.Itoa(want))
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -260,6 +266,17 @@ func TestE2E_JSONHasVersion1(t *testing.T) {
 	out, _ := explainJSON(t, port)
 	if out.Version != 1 {
 		t.Errorf("version = %d, want 1", out.Version)
+	}
+}
+
+func TestE2E_CompletionSuggestsBusyPort(t *testing.T) {
+	port, _ := startListener(t)
+	typed := strconv.Itoa(port)
+
+	stdout, stderr, code := portwhy(t, "__complete", typed)
+
+	if code != 0 || !strings.Contains(stdout, typed+"\t") {
+		t.Errorf("exit code = %d, want %s with a process name in %q\nstderr: %s", code, typed, stdout, stderr)
 	}
 }
 

@@ -30,7 +30,7 @@ func newRootCmd(d Deps) (*cobra.Command, *int) {
 			"is explained in detail. Exit codes: 0 busy, 1 all free, 2 error, 3 kill failed,\n" +
 			"130 --kill interrupted by Ctrl-C (\"" + interruptedMessage + "\").",
 		Version:           Version,
-		ValidArgsFunction: completeNoFiles,
+		ValidArgsFunction: completePortsAndFlags(d),
 		SilenceUsage:      true,
 		SilenceErrors:     true,
 		RunE: func(cmd *cobra.Command, args []string) error {

@@ -2,9 +2,13 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/JtheGunner/portwhy/internal/socket"
 )
 
 // noFileCompDirective is cobra's ShellCompDirectiveNoFileComp as printed by the
@@ -15,8 +19,15 @@ const noFileCompDirective = ":4"
 // candidates plus the trailing directive line.
 func complete(t *testing.T, args ...string) (candidates []string, directive string) {
 	t.Helper()
+	d, _, _ := testDeps(fakeSockets{})
+	return completeWith(t, d, args...)
+}
+
+// completeWith is complete with the given dependencies.
+func completeWith(t *testing.T, d Deps, args ...string) (candidates []string, directive string) {
+	t.Helper()
 	var out bytes.Buffer
-	cmd := NewRootCmd()
+	cmd, _ := newRootCmd(d)
 	cmd.SetOut(&out)
 	cmd.SetErr(&bytes.Buffer{})
 	cmd.SetArgs(append([]string{"__complete"}, args...))
@@ -90,17 +101,6 @@ func TestCompletion_SourceUnknownPrefixSuggestsNothing(t *testing.T) {
 	}
 }
 
-func TestCompletion_PortArgumentsDoNotSuggestFiles(t *testing.T) {
-	got, directive := complete(t, "")
-
-	if len(got) != 0 {
-		t.Errorf("candidates = %v, want none", got)
-	}
-	if directive != noFileCompDirective {
-		t.Errorf("directive = %q, want %q", directive, noFileCompDirective)
-	}
-}
-
 func TestCompletion_ScriptIsGeneratedForEachShell(t *testing.T) {
 	for _, shell := range []string{"bash", "zsh", "fish"} {
 		t.Run(shell, func(t *testing.T) {
@@ -116,5 +116,129 @@ func TestCompletion_ScriptIsGeneratedForEachShell(t *testing.T) {
 				t.Errorf("%s script does not mention portwhy: %.80q", shell, out.String())
 			}
 		})
+	}
+}
+
+// portDirective is NoFileComp plus KeepOrder.
+const portDirective = ":36"
+
+type fakeNames map[int]string
+
+func (f fakeNames) Names(_ context.Context, pids []int) map[int]string { return f }
+
+func completionDeps(c fakeSockets) Deps {
+	d, _, _ := testDeps(c)
+	d.Names = fakeNames{42: "node", 7: "nginx", 9: "mdns\tresponder"}
+	return d
+}
+
+// ports returns the port candidates, leaving the flag candidates out.
+func ports(candidates []string) []string {
+	var out []string
+	for _, c := range candidates {
+		if !strings.HasPrefix(c, "-") {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// flagNames returns the flag candidates without their descriptions.
+func flagNames(candidates []string) []string {
+	var out []string
+	for _, c := range candidates {
+		if strings.HasPrefix(c, "-") {
+			name, _, _ := strings.Cut(c, "\t")
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func mixedSockets() fakeSockets {
+	udp := listener(5353, 9)
+	udp.Protocol = socket.UDP
+	waiting := listener(4000, 0)
+	waiting.State = socket.TimeWait
+	return fakeSockets{sockets: []socket.Socket{
+		listener(40000, 42), listener(8080, 7), udp, waiting,
+		listener(3000, 42), listener(3000, 42), listener(22, 0),
+		listener(32767, 7), listener(32768, 7),
+	}}
+}
+
+// Descriptions carry the port so that they stay unique: zsh merges candidates
+// with equal descriptions into one wide row, which pushes all other
+// descriptions far to the right.
+func TestCompletion_EmptyWordSuggestsLowTCPPortsThenFlags(t *testing.T) {
+	got, directive := completeWith(t, completionDeps(mixedSockets()), "")
+
+	want := []string{"22", "3000\tnode (:3000)", "8080\tnginx (:8080)", "32767\tnginx (:32767)"}
+	if !slices.Equal(ports(got), want) {
+		t.Errorf("ports = %q, want %q", ports(got), want)
+	}
+	if len(got) < len(want) || !slices.Equal(got[:len(want)], want) {
+		t.Errorf("candidates = %q, want the ports first", got)
+	}
+	for _, name := range []string{"--expanded", "--kill", "--source", "--help"} {
+		if !slices.Contains(flagNames(got), name) {
+			t.Errorf("flags = %v, want %s", flagNames(got), name)
+		}
+	}
+	if directive != portDirective {
+		t.Errorf("directive = %q, want %q", directive, portDirective)
+	}
+}
+
+func TestCompletion_TypedDigitsSuggestEveryMatchingPort(t *testing.T) {
+	for prefix, want := range map[string][]string{
+		"4":   {"40000\tnode (:40000)"},
+		"5":   {"5353\tmdns?responder (:5353)"},
+		"327": {"32767\tnginx (:32767)", "32768\tnginx (:32768)"},
+		"9":   nil,
+	} {
+		got, _ := completeWith(t, completionDeps(mixedSockets()), prefix)
+
+		if !slices.Equal(got, want) {
+			t.Errorf("complete(%q) = %q, want %q", prefix, got, want)
+		}
+	}
+}
+
+func TestCompletion_SkipsPortsAndFlagsAlreadyGiven(t *testing.T) {
+	got, _ := completeWith(t, completionDeps(mixedSockets()), "--kill", "--source", "docker", "3000", "8000-9000", "")
+
+	if want := []string{"22", "32767\tnginx (:32767)"}; !slices.Equal(ports(got), want) {
+		t.Errorf("ports = %q, want %q", ports(got), want)
+	}
+	flags := flagNames(got)
+	if slices.Contains(flags, "--kill") {
+		t.Errorf("flags = %v, want --kill left out", flags)
+	}
+	if !slices.Contains(flags, "--source") {
+		t.Errorf("flags = %v, want the repeatable --source kept", flags)
+	}
+}
+
+func TestCompletion_FailedPortQueryStillSuggestsFlags(t *testing.T) {
+	d := completionDeps(fakeSockets{err: errors.New("lsof broke")})
+
+	got, directive := completeWith(t, d, "")
+
+	if len(ports(got)) != 0 || !slices.Contains(flagNames(got), "--expanded") {
+		t.Errorf("candidates = %q, want flags only", got)
+	}
+	if directive != portDirective {
+		t.Errorf("directive = %q, want %q", directive, portDirective)
+	}
+}
+
+func TestCompletion_RestrictedViewSuggestsVisiblePorts(t *testing.T) {
+	d := completionDeps(fakeSockets{sockets: []socket.Socket{listener(3000, 42)}, err: socket.ErrRestricted})
+
+	got, _ := completeWith(t, d, "")
+
+	if want := []string{"3000\tnode (:3000)"}; !slices.Equal(ports(got), want) {
+		t.Errorf("ports = %q, want %q", ports(got), want)
 	}
 }

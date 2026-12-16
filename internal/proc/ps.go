@@ -77,6 +77,22 @@ func (r *psReader) readComm(ctx context.Context, pid int) string {
 	return parsePSComm(out)
 }
 
+// Names implements Namer with a single ps run.
+func (r *psReader) Names(ctx context.Context, pids []int) map[int]string {
+	if len(pids) == 0 {
+		return nil
+	}
+	list := make([]string, len(pids))
+	for i, pid := range pids {
+		list[i] = strconv.Itoa(pid)
+	}
+	out, err := r.runner.Run(ctx, "ps", "-o", "pid=,comm=", "-p", strings.Join(list, ","))
+	if err != nil {
+		return nil
+	}
+	return parsePSNames(out)
+}
+
 // classifyPSError maps a failed ps run to a Reader error. ps exits 1 with no
 // output when the PID does not exist; any other failure (ps missing, timeout,
 // other exit codes) is not "not found" and keeps its cause.
@@ -195,6 +211,21 @@ func commandColumn(line string) string {
 func parsePSComm(out []byte) string {
 	line, _, _ := strings.Cut(string(out), "\n")
 	return strings.TrimSpace(line)
+}
+
+// parsePSNames parses "ps -o pid=,comm=" output into the base name of each
+// executable by PID. Lines without both columns are skipped.
+func parsePSNames(out []byte) map[int]string {
+	names := make(map[int]string)
+	for line := range strings.SplitSeq(string(out), "\n") {
+		pidField, comm, found := strings.Cut(strings.TrimSpace(line), " ")
+		pid, err := strconv.Atoi(pidField)
+		if comm = strings.TrimSpace(comm); !found || err != nil || comm == "" {
+			continue
+		}
+		names[pid] = filepath.Base(comm)
+	}
+	return names
 }
 
 // parseLsofCwd extracts the path from "lsof -Fn" output: the first line that

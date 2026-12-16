@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- Shell completion suggests busy ports with their process names, and Tab on an empty word also lists the flags.
+
 ## [0.3.1] - 2026-12-16
 
 ### Added

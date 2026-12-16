@@ -81,6 +81,24 @@ func (r *procfsReader) Read(ctx context.Context, pid int) (Process, error) {
 	}, nil
 }
 
+// Names implements Namer from the stat file of each process.
+func (r *procfsReader) Names(ctx context.Context, pids []int) map[int]string {
+	names := make(map[int]string, len(pids))
+	for _, pid := range pids {
+		if ctx.Err() != nil {
+			break
+		}
+		b, err := readProcFile(filepath.Join(r.root, strconv.Itoa(pid), "stat"))
+		if err != nil {
+			continue
+		}
+		if name, _, _, err := parseStat(b); err == nil {
+			names[pid] = name
+		}
+	}
+	return names
+}
+
 // ancestors walks the parent chain starting at ppid, parent first, up to and
 // including PID 1. A read error, a cycle or the depth limit ends the walk.
 func (r *procfsReader) ancestors(pid, ppid int) []Ancestor {
