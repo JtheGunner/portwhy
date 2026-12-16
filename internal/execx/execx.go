@@ -15,6 +15,14 @@ import (
 // command was killed.
 const waitDelay = time.Second
 
+// localeOverrides is appended to the environment of every command, where it
+// wins over the user's settings. Parsers rely on untranslated dates (LC_TIME)
+// and on tools printing non-ASCII text as is (LC_CTYPE). LC_ALL has to be
+// emptied because it would override both; setting it to "C" instead would make
+// ps and lsof escape non-ASCII bytes. "UTF-8" is a macOS locale name; where it
+// is unknown, as on most Linux systems, the tools fall back to "C".
+var localeOverrides = []string{"LC_ALL=", "LC_TIME=C", "LC_CTYPE=UTF-8"}
+
 // Runner executes an external command and returns its standard output.
 type Runner interface {
 	Run(ctx context.Context, name string, args ...string) ([]byte, error)
@@ -30,7 +38,8 @@ func NewRunner(timeout time.Duration) Runner {
 	return commandRunner{timeout: timeout}
 }
 
-// Run executes name with args. A failing command yields an error that includes
+// Run executes name with args in the caller's environment, except for the
+// locale settings that decide how output is formatted. A failing command yields an error that includes
 // the command line and its standard error output, and any standard output the
 // command produced before failing is returned alongside it (tools such as
 // lsof exit 1 when nothing matches yet may still print partial results). A
@@ -44,6 +53,7 @@ func (r commandRunner) Run(ctx context.Context, name string, args ...string) ([]
 	}
 
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = append(cmd.Environ(), localeOverrides...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
