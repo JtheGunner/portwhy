@@ -97,9 +97,11 @@ func writeDetail(b *strings.Builder, r report.PortReport, opts Options) {
 		return
 	}
 
+	// Blocks follow the order in which --kill stops: a master's block comes
+	// before the blocks of the processes it started.
 	var order []blockKey
 	blocks := map[blockKey][]report.Finding{}
-	for _, f := range r.Findings {
+	for _, f := range report.ParentsFirst(r.Findings) {
 		k := blockKey{f.Socket.Port, f.Socket.Protocol, f.Socket.Addr, f.Explanation.Source, f.Explanation.Title}
 		if _, ok := blocks[k]; !ok {
 			order = append(order, k)
@@ -107,15 +109,19 @@ func writeDetail(b *strings.Builder, r report.PortReport, opts Options) {
 		blocks[k] = append(blocks[k], f)
 	}
 	for _, k := range order {
-		writeBlock(b, blocks[k], opts)
+		writeBlock(b, blocks[k], r.Findings, opts)
 	}
 }
 
-func writeBlock(b *strings.Builder, findings []report.Finding, opts Options) {
+// writeBlock writes the block of findings; portFindings are all findings of
+// the port, which decide what may be stopped.
+func writeBlock(b *strings.Builder, findings, portFindings []report.Finding, opts Options) {
 	g, c := opts.glyphs(), opts.Colors
 	limit := textLimit(opts)
 	findings = slices.Clone(findings)
 	slices.SortStableFunc(findings, func(x, y report.Finding) int { return cmp.Compare(pidOf(x), pidOf(y)) })
+	// The block is named after the master, not after its lowest PID.
+	findings = report.ParentsFirst(findings)
 	primary := findings[0]
 
 	title := fmt.Sprintf(":%d %s %s", primary.Socket.Port, g.Dot, headline(primary))
@@ -126,7 +132,7 @@ func writeBlock(b *strings.Builder, findings []report.Finding, opts Options) {
 	groups := [][]string{{gutter(statusInfo, scope, g, c)}}
 
 	facts := blockFacts(findings)
-	stops := stopCommands(findings)
+	stops := stopCommands(findings, portFindings)
 	labelWidth := utf8.RuneCountInString(labelStop)
 	for _, f := range facts {
 		labelWidth = max(labelWidth, utf8.RuneCountInString(f.label))
@@ -247,7 +253,7 @@ func headline(f report.Finding) string {
 	}
 }
 
-// blockFacts builds the label rows of a block from its findings (lowest PID
+// blockFacts builds the label rows of a block from its findings (top holder
 // first): the owner, then the detector details in a fixed order.
 func blockFacts(findings []report.Finding) []fact {
 	primary := findings[0]
@@ -299,11 +305,13 @@ func rankOf(label string) int {
 	return 4
 }
 
-// stopCommands lists each distinct way to stop the block once.
-func stopCommands(findings []report.Finding) []string {
+// stopCommands lists each distinct way to stop the block once. A holder started
+// by another holder of the port is left out, because stopping that one comes
+// first, and so is a blocked one, because stopping it would not free the port.
+func stopCommands(findings, portFindings []report.Finding) []string {
 	var stops []string
 	for _, f := range findings {
-		if t := f.Explanation.Terminator; t != nil {
+		if t := f.Explanation.Terminator; t != nil && f.Blocked == "" && !report.StartedByHolder(f, portFindings) {
 			if s := textutil.Clean(t.Describe()); !slices.Contains(stops, s) {
 				stops = append(stops, s)
 			}

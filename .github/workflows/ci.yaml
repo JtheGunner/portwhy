@@ -20,10 +20,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
+          # govulncheck reports standard library fixes of the newest patch release.
+          check-latest: true
           cache: ${{ runner.environment == 'github-hosted' || runner.os != 'macOS' }}
       - name: Vet
         run: go vet ./...
@@ -31,29 +33,41 @@ jobs:
         run: go build ./...
       - name: Test
         run: go test ./...
+      - name: Race detector
+        run: go test -race ./...
       - name: End-to-end tests
         run: go test -count=1 -tags e2e ./e2e
+      - name: End-to-end tests (de_CH.UTF-8)
+        if: matrix.os == 'macos-latest'
+        env:
+          LANG: de_CH.UTF-8
+          LC_ALL: de_CH.UTF-8
+        run: go test -count=1 -tags e2e ./e2e
+      # Part of this job so that both build-tag sets are checked and a finding
+      # blocks the merge. Dependabot does not see this version; raise it by hand.
+      - name: Vulnerability check
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
-      - uses: golangci/golangci-lint-action@v8
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: latest
+          version: v2.16.0
 
   drift:
     # Warn-only: reports README sections whose linked code changed (see .docdrift.yaml).
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           # The checker is built independently of this project's Go version.
           go-version: stable

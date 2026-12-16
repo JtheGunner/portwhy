@@ -125,7 +125,7 @@ $ portwhy 9000 3000
 
 Whatever the source, the block shows the command line, user, working directory and parent chain (`Started by`) of the process, as far as they are readable, and the uptime with the start time in local time. For a Docker container, `Uptime` belongs to the container. The labels starting with `Host` (`Host process`, `Host command` and so on) describe the local process that holds the port and forwards it, for example `docker-proxy` or a VM helper, not a process inside the container.
 
-Several processes of one service on the same port (a master and its workers) share one block. On a terminal, lines fit the terminal width, capped at 100 columns, and a long command wraps over at most three lines. Piped output uses 78 columns and is never shortened. Use `--wide` to use the full terminal width and keep long values intact. Terminals without Unicode support (`TERM=dumb` or a non-UTF-8 locale) get plain ASCII symbols and lines.
+Several processes of one service on the same port (a master and its workers) share one block. It is named after the parent process, and its stop command targets that one. A child with another name gets its own block below, without a stop command. When a service manager such as `systemd` holds the socket too (socket activation), `portwhy` does not signal it and says so instead. On a terminal, lines fit the terminal width, capped at 100 columns, and a long command wraps over at most three lines. Piped output uses 78 columns and is never shortened. Use `--wide` to use the full terminal width and keep long values intact. Terminals without Unicode support (`TERM=dumb` or a non-UTF-8 locale) get plain ASCII symbols and lines.
 
 With `--kill`, every port gets a status line (`✓` stopped, `ℹ` left untouched, `⚠` failed) on stderr, followed by a `Result` box.
 
@@ -134,7 +134,7 @@ With `--kill`, every port gets a status line (`✓` stopped, `ℹ` left untouche
 
 ### 📄 Plain output
 
-`--plain` prints one line per listening socket, without grouping, colour or shortening, for `grep`, `awk` and `cut`. Columns are separated by a tab, in this fixed order:
+`--plain` prints one line per listening socket and process holding it, without grouping, colour or shortening, for `grep`, `awk` and `cut`. Columns are separated by a tab, in this fixed order:
 
 | # | Column | Example |
 | :-: | --- | --- |
@@ -195,6 +195,7 @@ With port arguments (single ports or ranges), `0` and `1` follow the real occupa
 > Stopping is always an explicit, confirmed action. The prompt appears only when stdin and stderr are terminals.
 
 - Each source is stopped the way it expects: `docker stop`, `systemctl stop`, `launchctl bootout`, `brew services stop`, or a signal for a plain process.
+- When several processes hold a port, `--kill` stops a parent before the processes it started and skips the rest once the port is free. The result counts for the port as a whole: if it ends up free, a single failed stop is shown but is not a failure.
 - portwhy never stops PID 1 or itself, re-checks the process start time before signalling (PID reuse), and verifies afterwards that the port is free.
 - A process owned by another user is reported with a `sudo` hint. portwhy never escalates silently.
 - A port held by a process that portwhy cannot see is never reported as free.
