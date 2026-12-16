@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -40,5 +41,26 @@ func TestRun_KillRefusesForwardingHelper(t *testing.T) {
 	}
 	if out := stderr.String(); !strings.Contains(out, "forwarding helper") || strings.Contains(out, "sudo") {
 		t.Errorf("stderr = %q, want the helper refusal and no sudo hint", out)
+	}
+}
+
+// A forwarder usually listens on IPv4 and IPv6, which gives two findings.
+func TestRun_KillRefusesForwardingHelperOncePerPort(t *testing.T) {
+	for name, flags := range map[string]Flags{
+		"kill":    {Kill: true, Yes: true},
+		"dry run": {Kill: true, DryRun: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v6 := listener(3000, 43)
+			v6.Addr = netip.MustParseAddr("::1")
+			d, stderr := killDeps(nil, fakeSockets{sockets: []socket.Socket{listener(3000, 42), v6}})
+			d.Procs = helperProcs{}
+
+			Run(context.Background(), d, []string{"3000"}, flags)
+
+			if got := strings.Count(stderr.String(), "forwarding helper"); got != 1 {
+				t.Errorf("stderr = %q, want the refusal once, got %d", stderr.String(), got)
+			}
+		})
 	}
 }

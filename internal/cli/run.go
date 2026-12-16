@@ -250,6 +250,12 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 			}
 			if f.Explanation.Terminator == nil {
 				hint := noStopHint(f)
+				// Several holders of a port share a hint; it is said once.
+				key := "hint:" + hint
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
 				if flags.DryRun {
 					_, _ = fmt.Fprintln(d.Stderr, render.KillLine(render.KillFailed, r.Port, hint, ropts))
 					continue
