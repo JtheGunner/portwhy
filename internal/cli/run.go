@@ -62,6 +62,9 @@ func Run(ctx context.Context, d Deps, args []string, flags Flags) int {
 	if flags.Force && !flags.Kill {
 		return fail(d, errors.New("--force requires --kill"))
 	}
+	if flags.DryRun && !flags.Kill {
+		return fail(d, errors.New("--dry-run requires --kill"))
+	}
 
 	svc := report.Service{Sockets: d.Sockets, Procs: d.Procs, Detector: d.Detector}
 	reports, err := svc.Explain(ctx, ports)
@@ -83,6 +86,8 @@ func Run(ctx context.Context, d Deps, args []string, flags Flags) int {
 	reports = report.FilterBySource(reports, sources)
 	reports = visibleReports(reports, args)
 	notes := hiddenNotes(unfiltered, reports, args, sources, incomplete)
+	// Before rendering, so the output shows the commands --kill will run.
+	reports = withKillOptions(reports, kill.Options{Force: flags.Force})
 
 	if err := write(d, reports, notes, args, flags, sources, available, incomplete); err != nil {
 		return fail(d, err)
@@ -143,6 +148,21 @@ func dropUnknown(reports []report.PortReport, args []string) ([]report.PortRepor
 		warnings = append(warnings, "portwhy: this list is incomplete: "+restrictedReason)
 	}
 	return known, warnings
+}
+
+// withKillOptions returns a copy of reports whose terminators are configured
+// with o. The reports passed in are not modified.
+func withKillOptions(reports []report.PortReport, o kill.Options) []report.PortReport {
+	out := slices.Clone(reports)
+	for i := range out {
+		out[i].Findings = slices.Clone(out[i].Findings)
+		for j, f := range out[i].Findings {
+			if t := f.Explanation.Terminator; t != nil {
+				out[i].Findings[j].Explanation.Terminator = kill.Configure(t, o)
+			}
+		}
+	}
+	return out
 }
 
 // stopAll stops the cause of every busy port and reports whether any attempt

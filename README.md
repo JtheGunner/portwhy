@@ -153,8 +153,8 @@ portwhy --plain | awk -F'\t' '$5 == "docker" { print $1 }'
 | :-: | --- | --- |
 | 🛑 | `-k`, `--kill` | stop the cause of a busy port after confirmation |
 | ✅ | `-y`, `--yes` | skip the confirmation prompt (requires `--kill`) |
-| 💥 | `--force` | send SIGKILL immediately instead of SIGTERM (requires `--kill`) |
-| 👀 | `--dry-run` | show what `--kill` would do without doing it |
+| 💥 | `--force` | send SIGKILL immediately instead of SIGTERM (requires `--kill`); containers and services are stopped as usual |
+| 👀 | `--dry-run` | show what `--kill` would do without doing it (requires `--kill`) |
 | 🔎 | `--source <name>` | only show ports held by this source: `docker`, `systemd`, `launchd` or `process` (repeatable, comma-separated) |
 | 🤖 | `--json` | print machine-readable JSON (`"version": 1`) |
 | 📄 | `--plain` | print one tab-separated line per socket: port, protocol, address, PID, source, name (cannot be combined with `--json`) |

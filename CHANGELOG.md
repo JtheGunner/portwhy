@@ -5,7 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- `--dry-run` without `--kill` is an error.
+
 ### Fixed
+- With `--kill --force`, the explanation and the JSON `terminate.command` show the `kill -KILL` command that is run.
+- A failed `--kill` names the port only once in its status line.
 - `--kill` no longer reports a failure when several processes hold a port and stopping all of them frees it.
 - Shell completion no longer suggests flags after `--`.
 
