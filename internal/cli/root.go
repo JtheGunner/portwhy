@@ -62,7 +62,9 @@ func Execute() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	cmd, exit := newRootCmd(DefaultDeps())
+	deps := DefaultDeps()
+	deps.CommandLine = os.Args[1:]
+	cmd, exit := newRootCmd(deps)
 	if err := cmd.ExecuteContext(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "portwhy:", err)
 		return exitError

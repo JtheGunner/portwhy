@@ -17,6 +17,9 @@ import (
 type Deps struct {
 	Sockets socket.Collector
 	Procs   proc.Reader
+	// CommandLine holds the arguments portwhy was started with; completion
+	// looks for a "--" in them.
+	CommandLine []string
 	// Names labels the ports that shell completion suggests.
 	Names    proc.Namer
 	Detector detect.Detector
