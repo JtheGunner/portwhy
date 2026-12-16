@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -17,10 +18,11 @@ import (
 const shortIDLength = 12
 
 // Detector explains a socket whose port a running container publishes. It
-// matches on the published port, not on the owning process: under Docker
-// Desktop, Colima and OrbStack the listener is a VM helper. The container list
-// is fetched at most once per Detector; when the daemon is unreachable the
-// Detector never matches, so the next detector in the chain takes over.
+// matches on the published port and address, not on the owning process: under
+// Docker Desktop, Colima and OrbStack the listener is a VM helper. The
+// container list is fetched at most once per Detector; when the daemon is
+// unreachable the Detector never matches, so the next detector in the chain
+// takes over.
 type Detector struct {
 	api API
 	now func() time.Time
@@ -67,7 +69,8 @@ func (d *Detector) Detect(ctx context.Context, s socket.Socket, _ *proc.Process)
 	return e, true
 }
 
-// find returns the container publishing the socket's port and protocol.
+// find returns the container publishing the socket's port, protocol and
+// address.
 func (d *Detector) find(ctx context.Context, s socket.Socket) (Container, Port, bool) {
 	d.once.Do(func() {
 		// A failed fetch leaves the list empty and is not retried: every port
@@ -78,12 +81,32 @@ func (d *Detector) find(ctx context.Context, s socket.Socket) (Container, Port, 
 	})
 	for _, c := range d.containers {
 		for _, p := range c.Ports {
-			if p.PublicPort == s.Port && strings.EqualFold(p.Type, string(s.Protocol)) {
+			if p.PublicPort == s.Port && strings.EqualFold(p.Type, string(s.Protocol)) && publishedOn(p.IP, s.Addr) {
 				return c, p, true
 			}
 		}
 	}
 	return Container{}, Port{}, false
+}
+
+// publishedOn reports whether a socket bound to addr can be the listener of a
+// port published on ip. A specific address only matches itself. A wildcard
+// publication only matches a wildcard socket, because another process can hold
+// the same port on a specific address next to it. The wildcard families are not
+// told apart: lsof reports both as 0.0.0.0 and a dual-stack listener can show up
+// as :: only. An empty ip means wildcard.
+func publishedOn(ip string, addr netip.Addr) bool {
+	if ip == "" {
+		return addr.IsUnspecified()
+	}
+	published, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	if published.IsUnspecified() {
+		return addr.IsUnspecified()
+	}
+	return published.Unmap() == addr.Unmap().WithZone("")
 }
 
 // containerName returns the container's first name without the leading slash,
