@@ -3,9 +3,12 @@ package cli
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/JtheGunner/portwhy/internal/detect"
+	"github.com/JtheGunner/portwhy/internal/report"
 	"github.com/JtheGunner/portwhy/internal/socket"
 )
 
@@ -140,5 +143,24 @@ func TestRun_KillSeparateCausesAreConfirmedSeparately(t *testing.T) {
 		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("stderr = %q, want %q", stderr.String(), want)
 		}
+	}
+}
+
+// A blocked finding is never stopped, so the prompt must not name its port.
+func TestPortsStoppedBy_LeavesOutBlockedPorts(t *testing.T) {
+	ft := &fakeTerminator{describe: "kill -TERM 42"}
+	finding := func(blocked string) report.Finding {
+		return report.Finding{Blocked: blocked, Explanation: detect.Explanation{Terminator: ft}}
+	}
+	reports := []report.PortReport{
+		{Port: 3000, Findings: []report.Finding{finding("")}},
+		{Port: 3001, Findings: []report.Finding{finding("a service manager holds the socket too")}},
+		{Port: 3002, Findings: []report.Finding{finding("")}},
+	}
+
+	got := portsStoppedBy(reports, "kill -TERM 42")
+
+	if want := []uint16{3000, 3002}; !slices.Equal(got, want) {
+		t.Errorf("ports = %v, want %v", got, want)
 	}
 }

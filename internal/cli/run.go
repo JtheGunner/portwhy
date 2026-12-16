@@ -324,7 +324,7 @@ func portsStoppedBy(reports []report.PortReport, command string) []uint16 {
 	for _, r := range reports {
 		if slices.ContainsFunc(r.Findings, func(f report.Finding) bool {
 			t := f.Explanation.Terminator
-			return t != nil && t.Describe() == command
+			return f.Blocked == "" && t != nil && t.Describe() == command
 		}) {
 			ports = append(ports, r.Port)
 		}
