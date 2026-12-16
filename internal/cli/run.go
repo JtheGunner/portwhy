@@ -15,13 +15,18 @@ import (
 	"github.com/JtheGunner/portwhy/internal/socket"
 )
 
-// Exit codes. When several apply, the highest precedence wins: 2 > 3 > 0 > 1.
+// Exit codes. When several apply, the highest precedence wins:
+// 130 > 2 > 3 > 0 > 1.
 const (
 	exitBusy        = 0
 	exitAllFree     = 1
 	exitError       = 2
 	exitKillFailure = 3
+	// exitInterrupted follows the shell convention of 128 + SIGINT.
+	exitInterrupted = 130
 )
+
+const interruptedMessage = "portwhy: interrupted; no further signals sent"
 
 // Flags are the command line options.
 type Flags struct {
@@ -73,8 +78,14 @@ func Run(ctx context.Context, d Deps, args []string, flags Flags) int {
 	if err := write(d, reports, args, flags, sources, available); err != nil {
 		return fail(d, err)
 	}
-	if flags.Kill && stopAll(ctx, d, reports, flags) {
-		return exitKillFailure
+	if flags.Kill {
+		failed, interrupted := stopAll(ctx, d, reports, flags)
+		if interrupted {
+			return exitInterrupted
+		}
+		if failed {
+			return exitKillFailure
+		}
 	}
 	if anyBusy(reports) {
 		return exitBusy
@@ -84,8 +95,10 @@ func Run(ctx context.Context, d Deps, args []string, flags Flags) int {
 
 // stopAll stops the cause of every busy port and reports whether any attempt
 // failed. Prompts and messages go to stderr so JSON on stdout stays intact.
-// A declined prompt is the user's choice and not a failure.
-func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Flags) (failed bool) {
+// A declined prompt is the user's choice and not a failure. Once ctx is
+// cancelled (Ctrl-C) nothing further is asked or stopped, and interrupted is
+// true.
+func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Flags) (failed, interrupted bool) {
 	opts := kill.Options{
 		Yes:         flags.Yes,
 		Force:       flags.Force,
@@ -103,9 +116,18 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 		counts[o]++
 		_, _ = fmt.Fprintln(d.Stderr, render.KillLine(o, port, detail, ropts))
 	}
+	// Deferred calls run last-in, first-out: the interrupt message below
+	// precedes the Result box.
 	defer func() {
 		if !flags.DryRun && len(counts) > 0 {
 			_, _ = fmt.Fprintln(d.Stderr, render.KillSummary(counts, ropts))
+		}
+	}()
+	defer func() {
+		// Read at the end so it also covers Ctrl-C during the last stop.
+		if ctx.Err() != nil {
+			interrupted = true
+			_, _ = fmt.Fprintln(d.Stderr, interruptedMessage)
 		}
 	}()
 
@@ -115,6 +137,9 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 				// An earlier stop already freed the port; the remaining findings
 				// belong to processes that are gone. The stop line was printed.
 				break
+			}
+			if ctx.Err() != nil {
+				return failed, true
 			}
 			if f.Explanation.Terminator == nil {
 				const hint = "cannot stop it: the owning process is not visible; try again with sudo"
@@ -134,6 +159,10 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 			done[key] = true
 
 			err := kill.Run(ctx, t, r.Port, opts, check)
+			if err != nil && ctx.Err() != nil {
+				// Aborted, not failed: the port gets no status line.
+				return failed, true
+			}
 			switch {
 			case err == nil:
 				if !flags.DryRun {
@@ -147,7 +176,7 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 			}
 		}
 	}
-	return failed
+	return failed, false
 }
 
 // portIsFree reports whether the port is verifiably free. A failing check

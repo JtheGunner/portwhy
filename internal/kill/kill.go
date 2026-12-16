@@ -106,7 +106,7 @@ func Run(ctx context.Context, t Terminator, port uint16, o Options, check PortCh
 		if !o.Interactive {
 			return ErrNotInteractive
 		}
-		ok, err := confirm(o.In, o.Out, fmt.Sprintf("Run '%s'? [y/N] ", t.Describe()))
+		ok, err := confirm(ctx, o.In, o.Out, fmt.Sprintf("Run '%s'? [y/N] ", t.Describe()))
 		if err != nil {
 			return err
 		}
@@ -115,6 +115,9 @@ func Run(ctx context.Context, t Terminator, port uint16, o Options, check PortCh
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := t.Terminate(ctx); err != nil {
 		return err
 	}
