@@ -176,3 +176,13 @@ func TestParseLsofName_LinkLocalIndexIsDropped(t *testing.T) {
 		}
 	}
 }
+
+// Under sudo the own user is root, and every other user's listener counts.
+func TestParsePcblist_OtherUsersAsSeenByRoot(t *testing.T) {
+	for uid, want := range map[uint32]bool{0: false, 501: true} {
+		_, got, err := parsePcblist(pcblist(pcb(53, 0, 1), owner(uid)), UDP, 0)
+		if err != nil || got != want {
+			t.Errorf("uid %d: otherUser = %v, %v, want %v", uid, got, err, want)
+		}
+	}
+}
