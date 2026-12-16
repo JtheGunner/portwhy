@@ -1,0 +1,8 @@
+[
+  {"name": "module", "cmdline": ["python3", "-m", "http.server", "8000"], "want": "http.server"},
+  {"name": "joined flag", "cmdline": ["/usr/bin/python3.11", "-u", "-mhttp.server"], "want": "http.server"},
+  {"name": "other module", "cmdline": ["python3", "-m", "pytest"], "want": ""},
+  {"name": "module name as argument", "cmdline": ["python3", "app.py", "-m", "http.server"], "want": ""},
+  {"name": "no module", "cmdline": ["python3", "-m"], "want": ""},
+  {"name": "empty command line", "cmdline": [], "want": ""}
+]

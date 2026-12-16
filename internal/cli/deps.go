@@ -7,6 +7,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/JtheGunner/portwhy/internal/detect"
+	"github.com/JtheGunner/portwhy/internal/detect/devserver"
 	"github.com/JtheGunner/portwhy/internal/detect/docker"
 	"github.com/JtheGunner/portwhy/internal/proc"
 	"github.com/JtheGunner/portwhy/internal/socket"
@@ -58,16 +59,20 @@ func terminalWidth(f *os.File) int {
 }
 
 // newDetector builds the detector chain: Docker first when a daemon socket
-// exists, then the platform detectors in order, then fallback. Docker goes
+// exists, then the platform detectors in order, then development servers, then
+// fallback. Docker goes
 // first because under Docker Desktop, Colima and OrbStack the listening
 // process is a VM helper that says nothing about the container.
 func newDetector(fallback detect.Detector, platform ...detect.Detector) detect.Detector {
 	var chain []detect.Detector
-	// A missing home directory only drops the per-user socket candidates.
+	// A missing home directory drops the per-user socket candidates and lets a
+	// repository in home count as a project.
 	home, _ := os.UserHomeDir()
 	if path := docker.FindSocket(os.Getenv("DOCKER_HOST"), home, docker.IsSocket); path != "" {
 		chain = append(chain, docker.New(docker.NewClient(path)))
 	}
 	chain = append(chain, platform...)
+	// A development server is a plain process that fallback describes further.
+	chain = append(chain, devserver.New(fallback, devserver.OSFileSystem{}, home))
 	return detect.Chain(append(chain, fallback)...)
 }

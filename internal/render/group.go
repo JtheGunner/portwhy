@@ -28,7 +28,9 @@ type overview struct {
 type group struct {
 	Source detect.Source
 	Title  string
-	Rows   []row
+	// TitleNamesCause is true when Title is not the process name.
+	TitleNamesCause bool
+	Rows            []row
 }
 
 // row is one line of a group: ports that share protocol, address and the set
@@ -47,6 +49,7 @@ type row struct {
 type groupKey struct {
 	source detect.Source
 	title  string
+	named  bool
 }
 
 // buildOverview groups the findings of reports. It performs no I/O and its
@@ -66,7 +69,7 @@ func buildOverview(reports []report.PortReport) overview {
 				ov.Hidden = append(ov.Hidden, f)
 				continue
 			}
-			k := socketKey{groupKey{f.Explanation.Source, f.Explanation.Title}, f.Socket.Port, f.Socket.Protocol, f.Socket.Addr}
+			k := socketKey{groupKey{f.Explanation.Source, f.Explanation.Title, f.Explanation.TitleNamesCause}, f.Socket.Port, f.Socket.Protocol, f.Socket.Addr}
 			if owners[k] == nil {
 				owners[k] = map[int]report.Finding{}
 			}
@@ -107,7 +110,7 @@ func buildOverview(reports []report.PortReport) overview {
 		slices.Sort(r.Ports)
 		g, ok := byGroup[rk.group]
 		if !ok {
-			g = &group{Source: rk.group.source, Title: rk.group.title}
+			g = &group{Source: rk.group.source, Title: rk.group.title, TitleNamesCause: rk.group.named}
 			byGroup[rk.group] = g
 		}
 		g.Rows = append(g.Rows, *r)

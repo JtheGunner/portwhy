@@ -191,7 +191,8 @@ func columnWidths(rows []tableRow, limit int) (titleW, portsW, addrW int) {
 	return titleW, portsW, addrW
 }
 
-// processLabel names the owner of a row: "name (PID n)" below a service title,
+// processLabel names the owner of a row: "name (PID n)" below a title that is
+// not the process name,
 // "PID n" below a plain process name, plus a count of further PIDs. When the
 // label is wider than width (0 means unlimited) the name is shortened and the
 // PID is kept.
@@ -200,7 +201,7 @@ func processLabel(g group, r row, width int) string {
 	if n := len(r.PIDs) - 1; n > 0 {
 		more = fmt.Sprintf(" +%d more", n)
 	}
-	if g.Source == detect.SourceProcess {
+	if g.Source == detect.SourceProcess && !g.TitleNamesCause {
 		pid := fmt.Sprintf("PID %d", r.PIDs[0])
 		if width > 0 {
 			width = max(width, utf8.RuneCountInString(pid))

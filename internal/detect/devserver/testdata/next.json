@@ -1,0 +1,10 @@
+[
+  {"name": "next dev", "cmdline": ["node", "/srv/shop/node_modules/.bin/next", "dev"], "want": "Next.js"},
+  {"name": "next start", "cmdline": ["node", "/srv/shop/node_modules/next/dist/bin/next", "start", "-p", "3000"], "want": "Next.js"},
+  {"name": "retitled on linux", "cmdline": ["next-server (v15.1.0)", "", ""], "want": "Next.js"},
+  {"name": "retitled split by ps", "cmdline": ["next-server", "(v15.1.0)"], "want": "Next.js"},
+  {"name": "next build", "cmdline": ["node", "/srv/shop/node_modules/.bin/next", "build"], "want": ""},
+  {"name": "bare next", "cmdline": ["node", "/srv/shop/node_modules/.bin/next"], "want": ""},
+  {"name": "lookalike title", "cmdline": ["next-server-proxy"], "want": ""},
+  {"name": "script with next-server argument", "cmdline": ["node", "next-server"], "want": ""}
+]
