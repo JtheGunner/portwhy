@@ -52,10 +52,10 @@ func TestParentsFirst(t *testing.T) {
 			in:   []Finding{{}, holder(5, 1), holder(3, 1)},
 			want: []int{0, 5, 3},
 		},
-		// PID 1 can never be stopped, so it does not stand in for its services.
+		// PID 1 is a service manager, so it does not stand in for its services.
 		"PID 1 is nobody's master": {
 			in:   []Finding{holder(1), holder(40, 1)},
-			want: []int{1, 40},
+			want: []int{40, 1},
 		},
 	}
 	for name, tt := range tests {

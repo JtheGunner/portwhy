@@ -202,6 +202,21 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 			if ctx.Err() != nil {
 				return failed, true
 			}
+			if f.Blocked != "" {
+				// Several findings share one reason; it is reported once.
+				key := fmt.Sprintf("%d/%s", r.Port, f.Blocked)
+				if done[key] {
+					continue
+				}
+				done[key] = true
+				reason := textutil.Clean(f.Blocked)
+				if flags.DryRun {
+					_, _ = fmt.Fprintln(d.Stderr, render.KillLine(render.KillFailed, r.Port, reason, ropts))
+					continue
+				}
+				failures = append(failures, reason)
+				continue
+			}
 			if f.Explanation.Terminator == nil {
 				const hint = "cannot stop it: the owning process is not visible; try again with sudo"
 				if flags.DryRun {
