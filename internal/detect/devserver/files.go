@@ -36,20 +36,17 @@ func (OSFileSystem) Stat(path string) (fs.FileInfo, error) {
 
 // ReadFile implements FileSystem.
 func (OSFileSystem) ReadFile(path string) (content []byte, err error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: %w", path, errNotRegular)
-	}
-	// Non-blocking, so a pipe swapped in after the check cannot hang portwhy.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	// Checks happen on the opened file, so the path cannot be swapped in
+	// between: symlinks fail to open, a pipe does not block and a terminal
+	// does not become the controlling one.
+	const flags = os.O_RDONLY | syscall.O_NONBLOCK | syscall.O_NOFOLLOW | syscall.O_NOCTTY
+	f, err := os.OpenFile(path, flags, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, f.Close()) }()
-	if info, err = f.Stat(); err != nil {
+	info, err := f.Stat()
+	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {

@@ -2,11 +2,13 @@ package devserver
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/fstest"
 
@@ -143,6 +145,40 @@ func TestDetect_ProjectFolder(t *testing.T) {
 	}
 }
 
+func TestDetect_RepositoryInHomeIsIgnoredHoweverHomeIsSpelled(t *testing.T) {
+	// The working directory of a process comes with symlinks resolved.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	realHome := filepath.Join(root, "home")
+	cwd := filepath.Join(realHome, "shop")
+	for _, dir := range []string{cwd, filepath.Join(realHome, ".git")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(realHome, link); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, spelled := range map[string]string{
+		"trailing slash":             realHome + "/",
+		"symlink":                    link,
+		"symlink and trailing slash": link + "/",
+	} {
+		d := New(detect.Generic(), OSFileSystem{}, spelled)
+		p := &proc.Process{PID: 42, Name: "node", Cmdline: vite, Cwd: cwd, User: "dev"}
+
+		e, ok := d.Detect(context.Background(), socket.Socket{Port: 5173}, p)
+
+		if !ok || detail(e, "Project") != cwd {
+			t.Errorf("%s: got %+v, %v, want project %s", name, e, ok, cwd)
+		}
+	}
+}
+
 func TestDetect_RetitledPumaNeedsRailsMarkers(t *testing.T) {
 	puma := "puma 6.4.2 (tcp://localhost:3000) [shop]"
 	rails := mapFS{"srv/shop/config/application.rb": file(""), "srv/shop/bin/rails": file("")}
@@ -193,7 +229,18 @@ func TestOSFileSystem_ReadsOnlySmallRegularFiles(t *testing.T) {
 	if b, err := (OSFileSystem{}).ReadFile(small); err != nil || string(b) != "ref: refs/heads/main\n" {
 		t.Errorf("small: %q, %v", b, err)
 	}
-	for _, path := range []string{big, link, dir, filepath.Join(dir, "missing")} {
+	// The open itself refuses the symlink, so swapping one in cannot win a race.
+	if _, err := (OSFileSystem{}).ReadFile(link); !errors.Is(err, syscall.ELOOP) {
+		t.Errorf("link: %v, want ELOOP", err)
+	}
+	pipe := filepath.Join(dir, "pipe")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (OSFileSystem{}).ReadFile(pipe); !errors.Is(err, errNotRegular) {
+		t.Errorf("pipe: %v, want errNotRegular", err)
+	}
+	for _, path := range []string{big, dir, filepath.Join(dir, "missing")} {
 		if _, err := (OSFileSystem{}).ReadFile(path); err == nil {
 			t.Errorf("%s: read without error", path)
 		}

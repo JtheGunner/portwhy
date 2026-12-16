@@ -24,7 +24,20 @@ type detector struct {
 // normally the generic detector, supplies the process facts and the way to stop
 // it. A repository in home does not count as a project.
 func New(process detect.Detector, files FileSystem, home string) detect.Detector {
-	return detector{process: process, files: files, home: home}
+	return detector{process: process, files: files, home: canonicalDir(home)}
+}
+
+// canonicalDir spells dir the way the working directory of a process is
+// reported: clean and with symlinks resolved. A directory that cannot be
+// resolved is only cleaned.
+func canonicalDir(dir string) string {
+	if !filepath.IsAbs(dir) {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		return resolved
+	}
+	return filepath.Clean(dir)
 }
 
 // Detect implements detect.Detector.
