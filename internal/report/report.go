@@ -4,6 +4,7 @@ package report
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"slices"
@@ -44,9 +45,16 @@ type Service struct {
 
 // Explain reports on the given ports in ascending order. A nil ports slice
 // means every port with a listening socket.
+//
+// With an error matching socket.ErrRestricted the reports are returned too,
+// built from the sockets that were visible: a port without findings is then
+// unknown, not free.
 func (s Service) Explain(ctx context.Context, ports []uint16) ([]PortReport, error) {
 	collected, err := s.Sockets.Sockets(ctx)
-	if err != nil {
+	var restricted error
+	if errors.Is(err, socket.ErrRestricted) {
+		restricted = fmt.Errorf("collect sockets: %w", err)
+	} else if err != nil {
 		return nil, fmt.Errorf("collect sockets: %w", err)
 	}
 	all := socket.Dedupe(collected)
@@ -99,7 +107,7 @@ func (s Service) Explain(ctx context.Context, ports []uint16) ([]PortReport, err
 		}
 		reports = append(reports, r)
 	}
-	return reports, nil
+	return reports, restricted
 }
 
 func (s Service) finding(ctx context.Context, d detect.Detector, goos string, sk socket.Socket, all []socket.Socket) (Finding, error) {

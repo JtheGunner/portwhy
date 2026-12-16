@@ -43,6 +43,9 @@ When a server fails with `address already in use`, you normally combine `lsof` o
 
 portwhy is one static binary for macOS and Linux (amd64 and arm64).
 
+> [!IMPORTANT]
+> **Run portwhy directly from a shell on macOS.** Recent macOS versions (seen on 27.2) show some callers only their own sockets, for example `npm` scripts, `node` and Go programs. portwhy then never reports a port as free: a named port that it can see is explained and can be stopped, any other named port is `cannot tell`, and a listing is marked as incomplete. Both cases exit with code `2`.
+
 ---
 
 ## 🚀 Usage
@@ -168,7 +171,7 @@ portwhy --plain | awk -F'\t' '$5 == "docker" { print $1 }'
 | :-: | --- |
 | `0` | at least one busy port was explained and nothing failed |
 | `1` | all requested ports are free (without port arguments: no busy port to list) |
-| `2` | error (invalid input, unreadable data, unsupported OS) |
+| `2` | error (invalid input, unreadable data, unsupported OS), or macOS hides sockets so that the answer is incomplete |
 | `3` | a kill failed |
 | `130` | `--kill` was interrupted with Ctrl-C |
 

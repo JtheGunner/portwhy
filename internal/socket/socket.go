@@ -5,6 +5,7 @@ package socket
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net/netip"
 	"slices"
 )
@@ -35,6 +36,18 @@ type Socket struct {
 	Addr     netip.Addr
 	State    State
 	PID      int
+}
+
+// ErrRestricted is returned together with the sockets that could be read when
+// the operating system shows this process only a part of them. A port without
+// a socket in such a result is unknown, not free.
+var ErrRestricted = errors.New("the operating system shows only a part of the sockets to this process")
+
+// PortProber is implemented by collectors that can return ErrRestricted. It
+// asks the operating system directly whether port can be taken; false means
+// that something holds it or that it cannot be ruled out.
+type PortProber interface {
+	ProbeFree(port uint16) (bool, error)
 }
 
 // Collector lists the sockets currently bound on the machine.

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -199,9 +200,14 @@ func TestE2E_KillRealListener(t *testing.T) {
 }
 
 func TestE2E_FreePortExit1(t *testing.T) {
-	_, _, code := portwhy(t, strconv.Itoa(freePort(t)))
+	_, stderr, code := portwhy(t, strconv.Itoa(freePort(t)))
+	// macOS shows a binary started by a Go program only its own sockets, and
+	// portwhy then must not call a port free.
+	if runtime.GOOS == "darwin" && code == 2 && strings.Contains(stderr, "cannot tell whether") {
+		return
+	}
 	if code != 1 {
-		t.Errorf("exit code = %d, want 1", code)
+		t.Errorf("exit code = %d, want 1\nstderr: %s", code, stderr)
 	}
 }
 
