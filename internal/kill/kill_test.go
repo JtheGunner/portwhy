@@ -130,6 +130,9 @@ func TestRun_PortStillBusyAfterwards(t *testing.T) {
 	if !errors.Is(err, ErrStillBusy) {
 		t.Fatalf("err = %v, want ErrStillBusy", err)
 	}
+	if strings.Contains(err.Error(), "3000") {
+		t.Errorf("err = %q, the caller names the port", err)
+	}
 }
 
 func TestRun_PortFreeAfterSettling(t *testing.T) {
@@ -158,6 +161,9 @@ func TestRun_CheckErrorIsReturned(t *testing.T) {
 
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want boom", err)
+	}
+	if strings.Contains(err.Error(), "3000") {
+		t.Errorf("err = %q, the caller names the port", err)
 	}
 }
 

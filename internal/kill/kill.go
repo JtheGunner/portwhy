@@ -81,7 +81,9 @@ type preflighter interface {
 	preflight(ctx context.Context) error
 }
 
-func configure(t Terminator, o Options) Terminator {
+// Configure applies the run options to t, so that Describe names the command
+// Terminate performs under them.
+func Configure(t Terminator, o Options) Terminator {
 	if a, ok := t.(optionAware); ok {
 		return a.withOptions(o)
 	}
@@ -90,9 +92,9 @@ func configure(t Terminator, o Options) Terminator {
 
 // Run stops the cause of a busy port with t after confirmation and verifies
 // afterwards that check reports the port as free. A nil check skips the
-// verification.
+// verification. Its errors do not name the port; the caller reports it.
 func Run(ctx context.Context, t Terminator, port uint16, o Options, check PortChecker) error {
-	t = configure(t, o)
+	t = Configure(t, o)
 
 	if o.DryRun {
 		return dryRun(ctx, t, o)
@@ -147,13 +149,13 @@ func verifyFree(ctx context.Context, port uint16, o Options, check PortChecker) 
 	for {
 		free, err := check(ctx, port)
 		if err != nil {
-			return fmt.Errorf("checking port %d afterwards: %w", port, err)
+			return fmt.Errorf("checking the port afterwards: %w", err)
 		}
 		if free {
 			return nil
 		}
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("port %d: %w", port, ErrStillBusy)
+			return ErrStillBusy
 		}
 		if err := sleep(ctx, verifyInterval); err != nil {
 			return err

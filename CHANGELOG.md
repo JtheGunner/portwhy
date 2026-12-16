@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - For a Docker container, the facts about the local process that holds the port are labelled `Host process`, `Host command`, `Host user`, `Host directory` and `Host started by`.
 - macOS: process details are collected once per run instead of per socket, so the overview of a busy machine takes well under a second instead of many seconds.
+- `--dry-run` without `--kill` is an error.
 
 ### Fixed
 - Docker, systemd and launchd explanations show the command line, user, working directory and parent chain, not only those of plain processes.
@@ -23,6 +24,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `--kill` no longer signals a service manager (such as `systemd --user`) that shares a socket with its service, and no longer stops that service when the manager would keep the port busy.
 - Shell completion no longer suggests flags after `--`.
 - macOS: a process that sets its own title is shown by its program name, for example `php-fpm` instead of `php-fpm.conf)`.
+- With `--kill --force`, the explanation and the JSON `terminate.command` show the `kill -KILL` command that is run.
+- A failed `--kill` names the port only once in its status line.
 
 ## [0.3.2] - 2026-12-16
 
