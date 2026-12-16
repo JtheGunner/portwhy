@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - macOS: process details are collected once per run instead of per socket, so the overview of a busy machine takes well under a second instead of many seconds.
 - `--dry-run` without `--kill` is an error.
 - `--kill` asks once when one process, container or service holds several of the ports, names them in the prompt and reports each port on its own.
+- `--kill` no longer asks for confirmation when stdout is redirected or piped, because the explanation is not on screen. Nothing is signalled and the exit code is `3`; `--yes` and `--dry-run` work as before.
 
 ### Fixed
 - Docker, systemd and launchd explanations show the command line, user, working directory and parent chain, not only those of plain processes.

@@ -211,7 +211,7 @@ With port arguments (single ports or ranges), `0` and `1` follow the real occupa
 ## 🛡️ Stopping safely
 
 > [!IMPORTANT]
-> Stopping is always an explicit, confirmed action. The prompt appears only when stdin and stderr are terminals.
+> Stopping is always an explicit, confirmed action. The prompt appears only when stdin, stdout and stderr are terminals. If stdout is redirected or piped, the explanation is not on screen, so portwhy does not ask: it signals nothing and exits with code `3`. Run it without redirection or use `--yes`.
 
 - Each source is stopped the way it expects: `docker stop`, `systemctl stop`, `launchctl bootout`, `brew services stop`, or a signal for a plain process.
 - When several processes hold a port, `--kill` stops a parent before the processes it started and skips the rest once the port is free. The result counts for the port as a whole: if it ends up free, a single failed stop is shown but is not a failure.
