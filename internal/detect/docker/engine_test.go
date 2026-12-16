@@ -75,8 +75,8 @@ func (d *daemon) posts() []string {
 func TestDetector_DockerAndPodman(t *testing.T) {
 	dockerd, podman := startEngine(t, ""), startEngine(t, "podman_")
 	chain := detect.Chain(
-		New(NewClient(dockerd.path), DockerEngine),
-		New(NewClient(podman.path), PodmanEngine),
+		New(DockerEngine, NewClient(dockerd.path)),
+		New(PodmanEngine, NewClient(podman.path)),
 		detect.Generic(),
 	)
 	detectPort := func(port uint16) *detect.Explanation {
@@ -140,7 +140,7 @@ func TestDetector_EngineComesFromVersion(t *testing.T) {
 			if tt.version != "" {
 				api.version = fixtureVersion(t, tt.version)
 			}
-			d := New(api, tt.implied)
+			d := New(tt.implied, api)
 
 			got, ok := d.Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
 			d.Detect(context.Background(), listener(5432, socket.TCP, "0.0.0.0"), nil)
@@ -158,7 +158,7 @@ func TestDetector_EngineComesFromVersion(t *testing.T) {
 func TestDetector_NoVersionRequestWithoutMatch(t *testing.T) {
 	api := &fakeAPI{containers: fixtureContainers(t)}
 
-	New(api, DockerEngine).Detect(context.Background(), listener(9999, socket.TCP, "0.0.0.0"), nil)
+	New(DockerEngine, api).Detect(context.Background(), listener(9999, socket.TCP, "0.0.0.0"), nil)
 
 	if api.versionCalls != 0 {
 		t.Errorf("version fetched %d times, want none without a matching port", api.versionCalls)
@@ -184,7 +184,7 @@ func TestDetector_PodmanHints(t *testing.T) {
 			cs[0].Labels = tt.labels
 			api := &fakeAPI{containers: cs, inspect: fixtureInspect(t)}
 
-			got, _ := New(api, PodmanEngine).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
+			got, _ := New(PodmanEngine, api).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
 
 			if len(got.Hints) != len(tt.want) {
 				t.Fatalf("Hints = %q, want %q", got.Hints, tt.want)
@@ -213,7 +213,7 @@ func TestDetector_GvproxyOnLoopback(t *testing.T) {
 		t.Run(tt.owner, func(t *testing.T) {
 			api := &fakeAPI{containers: publishing("0.0.0.0")}
 
-			_, ok := New(api, PodmanEngine).Detect(context.Background(),
+			_, ok := New(PodmanEngine, api).Detect(context.Background(),
 				listener(5432, socket.TCP, "127.0.0.1"), &proc.Process{PID: 700, Name: tt.owner})
 
 			if ok != tt.match {
@@ -231,7 +231,7 @@ func TestDetector_PermissionDeniedSocketFallsThrough(t *testing.T) {
 	if err := os.Chmod(podman.path, 0); err != nil {
 		t.Fatal(err)
 	}
-	chain := detect.Chain(New(NewClient(podman.path), PodmanEngine), detect.Generic())
+	chain := detect.Chain(New(PodmanEngine, NewClient(podman.path)), detect.Generic())
 
 	got, ok := chain.Detect(context.Background(), listener(8080, socket.TCP, "0.0.0.0"), nil)
 

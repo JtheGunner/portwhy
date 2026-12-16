@@ -2,11 +2,15 @@
 
   [36mℹ[0m  tcp 0.0.0.0
 
-     [2mProcess[0m  postgres (PID 812)
-     [2mMapping[0m  5432→5432
-     [2mup[0m       3 days
+     [2mUptime[0m           3d 0h (since 2026-11-09 08:30)
+     [2mMapping[0m          5432→5432
+     [2mHost process[0m     docker-proxy (PID 812)
+     [2mHost user[0m        root
+     [2mHost started by[0m  docker-proxy ← systemd
+     [2mHost command[0m     docker-proxy -host-port 5432
+     [2mHost directory[0m   /
 
-  [36m→[0m  [2mStop[0m     [1mdocker stop db[0m
+  [36m→[0m  [2mStop[0m             [1mdocker stop db[0m
 
   [33m⚠[0m  restart policy "always": it comes back after a restart
   [33m⚠[0m  Listening on all interfaces

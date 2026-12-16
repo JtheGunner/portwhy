@@ -9,6 +9,7 @@ import "github.com/JtheGunner/portwhy/internal/execx"
 func NewDarwinReader(r execx.Runner) interface {
 	Reader
 	Namer
+	Snapshotter
 } {
 	return newPSReader(r)
 }

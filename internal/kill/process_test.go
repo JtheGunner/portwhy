@@ -302,7 +302,7 @@ func TestProcessTerminator_ForceStillNeedsConfirmation(t *testing.T) {
 func TestProcessTerminator_DescribeReflectsForce(t *testing.T) {
 	o, _ := options("", false)
 	o.Force = true
-	term := configure(newTerminator(&fakeSignaler{}), o)
+	term := Configure(newTerminator(&fakeSignaler{}), o)
 
 	if d := term.Describe(); !strings.Contains(d, "-KILL") || !strings.Contains(d, "4242") {
 		t.Errorf("Describe = %q, want a SIGKILL command for pid 4242", d)

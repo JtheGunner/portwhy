@@ -1,0 +1,11 @@
+[
+  {"name": "bin link", "cmdline": ["node", "/srv/shop/node_modules/.bin/vite"], "want": "Vite"},
+  {"name": "package script with flags", "cmdline": ["/usr/local/bin/node", "--max-old-space-size=4096", "-r", "dotenv/config", "/srv/shop/node_modules/vite/bin/vite.js", "--port", "5173"], "want": "Vite"},
+  {"name": "binary", "cmdline": ["vite", "preview"], "want": "Vite"},
+  {"name": "run by bun", "cmdline": ["bun", "/srv/shop/node_modules/.bin/vite"], "want": "Vite"},
+  {"name": "unrelated vite.js", "cmdline": ["node", "/srv/shop/scripts/vite.js"], "want": ""},
+  {"name": "vite only as argument", "cmdline": ["node", "server.js", "vite"], "want": ""},
+  {"name": "inline code", "cmdline": ["node", "-e", "vite"], "want": ""},
+  {"name": "vitest", "cmdline": ["node", "/srv/shop/node_modules/.bin/vitest"], "want": ""},
+  {"name": "pager", "cmdline": ["less", "vite"], "want": ""}
+]

@@ -17,13 +17,12 @@ const (
 )
 
 func testEnv(goos, containerHost string) SocketEnv {
+	vars := map[string]string{"CONTAINER_HOST": containerHost, "XDG_RUNTIME_DIR": "/run/xdg", "TMPDIR": "/var/tmp-dev/"}
 	return SocketEnv{
-		GOOS:          goos,
-		ContainerHost: containerHost,
-		XDGRuntimeDir: "/run/xdg",
-		UID:           1000,
-		Home:          "/Users/dev",
-		TmpDir:        "/var/tmp-dev/",
+		GOOS:   goos,
+		Getenv: func(key string) string { return vars[key] },
+		UID:    1000,
+		Home:   "/Users/dev",
 	}
 }
 
@@ -47,7 +46,7 @@ func TestFindPodmanSockets(t *testing.T) {
 			[]string{machineHome, rootful, rootlessXDG}, []string{rootlessXDG, rootful, machineHome},
 		},
 		{
-			"empty variables are skipped", SocketEnv{GOOS: "darwin", UID: 1000},
+			"empty variables are skipped", SocketEnv{GOOS: "darwin", Getenv: func(string) string { return "" }, UID: 1000},
 			[]string{rootlessFallback, "/podman/podman.sock", "podman/podman.sock"}, []string{rootlessFallback},
 		},
 		{
@@ -69,6 +68,7 @@ func TestFindPodmanSockets(t *testing.T) {
 
 func TestFindEndpoints(t *testing.T) {
 	const dockerSock = "/var/run/docker.sock"
+	const desktopSock = "/Users/dev/.docker/run/docker.sock"
 	identity := func(p string) string { return p }
 	linked := func(p string) string {
 		if p == dockerSock {
@@ -76,6 +76,8 @@ func TestFindEndpoints(t *testing.T) {
 		}
 		return p
 	}
+	docker := func(paths ...string) Endpoint { return Endpoint{paths, DockerEngine} }
+	podman := func(path string) Endpoint { return Endpoint{[]string{path}, PodmanEngine} }
 	tests := []struct {
 		name    string
 		present []string
@@ -84,17 +86,26 @@ func TestFindEndpoints(t *testing.T) {
 	}{
 		{
 			"Docker first, then Podman", []string{dockerSock, rootlessXDG}, identity,
-			[]Endpoint{{dockerSock, DockerEngine}, {rootlessXDG, PodmanEngine}},
+			[]Endpoint{docker(dockerSock), podman(rootlessXDG)},
 		},
-		{"two paths to one socket", []string{dockerSock, rootful}, linked, []Endpoint{{dockerSock, DockerEngine}}},
-		{"Podman only", []string{rootful}, identity, []Endpoint{{rootful, PodmanEngine}}},
+		{
+			"all Docker sockets share one endpoint", []string{dockerSock, desktopSock, rootful}, identity,
+			[]Endpoint{docker(dockerSock, desktopSock), podman(rootful)},
+		},
+		{"docker.sock linked to Podman", []string{dockerSock, rootful}, linked, []Endpoint{podman(rootful)}},
+		{
+			"a linked docker.sock does not hide a running Docker", []string{dockerSock, desktopSock, rootful}, linked,
+			[]Endpoint{docker(desktopSock), podman(rootful)},
+		},
+		{"Podman only", []string{rootful}, identity, []Endpoint{podman(rootful)}},
 		{"none", nil, identity, nil},
 	}
+	same := func(a, b Endpoint) bool { return a.Engine == b.Engine && slices.Equal(a.Paths, b.Paths) }
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := FindEndpoints(testEnv("linux", ""), func(p string) bool { return slices.Contains(tt.present, p) }, tt.resolve)
 
-			if !slices.Equal(got, tt.want) {
+			if !slices.EqualFunc(got, tt.want, same) {
 				t.Errorf("FindEndpoints() = %v, want %v", got, tt.want)
 			}
 		})

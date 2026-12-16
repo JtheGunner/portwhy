@@ -5,6 +5,7 @@ package advise
 
 import (
 	"github.com/JtheGunner/portwhy/internal/detect"
+	"github.com/JtheGunner/portwhy/internal/detect/docker"
 	"github.com/JtheGunner/portwhy/internal/proc"
 	"github.com/JtheGunner/portwhy/internal/socket"
 )
@@ -39,7 +40,7 @@ type Input struct {
 type rule func(Input) *Advice
 
 var (
-	listenRules   = []rule{airplay, exposedBind, ownerNotVisible}
+	listenRules   = []rule{airplay, forwardingHelper, exposedBind, ownerNotVisible}
 	timeWaitRules = []rule{timeWaitOnly}
 )
 
@@ -67,6 +68,16 @@ func airplay(in Input) *Advice {
 		return nil
 	}
 	return &Advice{Level: Warn, Text: "macOS AirPlay Receiver holds this port. Turn it off in System Settings → General → AirDrop & Handoff → AirPlay Receiver."}
+}
+
+// forwardingHelper warns about a container runtime's port forwarder. A port
+// explained as a container is stopped through the container, so it needs none.
+func forwardingHelper(in Input) *Advice {
+	h, ok := docker.HelperOf(in.Process)
+	if !ok || in.Source == detect.SourceDocker {
+		return nil
+	}
+	return &Advice{Level: Warn, Text: "Port forwarding helper of " + h.Runtime + ". Do not kill it: that can take down the whole environment. Stop the container or VM that publishes the port instead."}
 }
 
 func timeWaitOnly(in Input) *Advice {

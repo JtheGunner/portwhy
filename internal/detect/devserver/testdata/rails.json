@@ -1,0 +1,11 @@
+[
+  {"name": "rails server", "cmdline": ["ruby", "bin/rails", "server"], "want": "Rails"},
+  {"name": "rails s", "cmdline": ["/usr/bin/ruby3.3", "--yjit", "/srv/shop/bin/rails", "s", "-p", "3000"], "want": "Rails"},
+  {"name": "binstub directly", "cmdline": ["bin/rails", "server"], "want": "Rails"},
+  {"name": "retitled puma", "cmdline": ["puma 6.4.2 (tcp://localhost:3000) [shop]"], "want": "Rails", "needsMarkers": true},
+  {"name": "retitled puma split by ps", "cmdline": ["puma", "6.4.2", "(tcp://localhost:3000)", "[shop]"], "want": "Rails", "needsMarkers": true},
+  {"name": "puma cluster worker", "cmdline": ["puma:", "cluster", "worker", "0:", "4711", "[shop]"], "want": "Rails", "needsMarkers": true},
+  {"name": "puma command", "cmdline": ["ruby", "/usr/bin/puma", "-C", "config/puma.rb"], "want": ""},
+  {"name": "puma with flags", "cmdline": ["puma", "-p", "3000"], "want": ""},
+  {"name": "rails console", "cmdline": ["ruby", "bin/rails", "console"], "want": ""}
+]

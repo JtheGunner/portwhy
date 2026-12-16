@@ -4,10 +4,12 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 
 	"golang.org/x/term"
 
 	"github.com/JtheGunner/portwhy/internal/detect"
+	"github.com/JtheGunner/portwhy/internal/detect/devserver"
 	"github.com/JtheGunner/portwhy/internal/detect/docker"
 	"github.com/JtheGunner/portwhy/internal/proc"
 	"github.com/JtheGunner/portwhy/internal/socket"
@@ -28,7 +30,8 @@ type Deps struct {
 	Stderr   io.Writer
 	Stdin    io.Reader
 	// IsTTY reports whether Stdout is a terminal; StdinIsTTY the same for
-	// Stdin. Prompts need both.
+	// Stdin. Prompts need both and StderrIsTTY: the prompt goes to Stderr,
+	// the explanation it asks about to Stdout.
 	IsTTY      bool
 	StdinIsTTY bool
 	// StderrIsTTY reports whether Stderr is a terminal; the --kill status
@@ -58,27 +61,33 @@ func terminalWidth(f *os.File) int {
 	return width
 }
 
-// newDetector builds the detector chain: one container detector per engine
-// socket (Docker first, then Podman), then the platform detectors in order,
-// then fallback. Containers go first because under Docker Desktop, Colima,
-// OrbStack and Podman Machine the listening process is a VM helper that says
-// nothing about the container.
+// newDetector builds the detector chain for the daemon sockets on this
+// machine, the platform detectors, development servers and the fallback.
 func newDetector(fallback detect.Detector, platform ...detect.Detector) detect.Detector {
-	// A missing home directory only drops the per-user socket candidates.
+	// A missing home directory drops the per-user socket candidates and lets a
+	// repository in home count as a project.
 	home, _ := os.UserHomeDir()
-	env := docker.SocketEnv{
-		GOOS:          runtime.GOOS,
-		DockerHost:    os.Getenv("DOCKER_HOST"),
-		ContainerHost: os.Getenv("CONTAINER_HOST"),
-		XDGRuntimeDir: os.Getenv("XDG_RUNTIME_DIR"),
-		UID:           os.Getuid(),
-		Home:          home,
-		TmpDir:        os.Getenv("TMPDIR"),
-	}
-	var chain []detect.Detector
+	env := docker.SocketEnv{GOOS: runtime.GOOS, Getenv: os.Getenv, UID: os.Getuid(), Home: home}
+	var containers []detect.Detector
 	for _, e := range docker.FindEndpoints(env, docker.IsSocket, docker.ResolvePath) {
-		chain = append(chain, docker.New(docker.NewClient(e.Path), e.Engine))
+		var daemons []docker.API
+		for _, path := range e.Paths {
+			daemons = append(daemons, docker.NewClient(path))
+		}
+		containers = append(containers, docker.New(e.Engine, daemons...))
 	}
+	return chainDetectors(containers, home, fallback, platform...)
+}
+
+// chainDetectors orders the detectors: containers first (Docker, then Podman),
+// because under Docker Desktop, Colima, OrbStack and Podman Machine the
+// listening process is a VM helper that says nothing about the container; then
+// the guard that keeps such a helper from being stopped; then the platform
+// detectors, development servers and the fallback.
+func chainDetectors(containers []detect.Detector, home string, fallback detect.Detector, platform ...detect.Detector) detect.Detector {
+	chain := append(slices.Clone(containers), docker.GuardHelpers(fallback))
 	chain = append(chain, platform...)
+	// A development server is a plain process that fallback describes further.
+	chain = append(chain, devserver.New(fallback, devserver.OSFileSystem{}, home))
 	return detect.Chain(append(chain, fallback)...)
 }

@@ -10,7 +10,7 @@ Go CLI: `portwhy <port>` explains why a local port is taken (process, container,
 
 ## Architecture
 
-`socket` → `proc` → `detect` (docker, one per Docker/Podman socket → systemd | launchd → generic) → `advise` → `report` → `render`; `kill` executes the `Terminator` a detector returns. OS-specific code only in `socket`, `proc`, `detect/systemd`, `detect/launchd`, `cli/deps_*.go` behind build tags and interfaces. Keep `cmd/portwhy/main.go` to startup and exit code.
+`socket` → `proc` → `detect` (docker, then one per Podman socket → forwarding helper guard → systemd | launchd → devserver → generic) → `advise` → `report` → `render`; `kill` executes the `Terminator` a detector returns. OS-specific code only in `socket`, `proc`, `detect/systemd`, `detect/launchd`, `cli/deps_*.go` behind build tags and interfaces. Keep `cmd/portwhy/main.go` to startup and exit code.
 
 ## Hard rules
 
@@ -24,7 +24,10 @@ Go CLI: `portwhy <port>` explains why a local port is taken (process, container,
 ## Testing
 
 - Text and JSON output are covered by golden files in `internal/render/testdata`; refresh with `go test ./internal/render -update` and review the diff by eye.
-- End-to-end tests carry the `e2e` build tag: `go test -tags e2e ./e2e`. They run on ubuntu and macOS CI. Docker tests run only when a daemon is reachable.
+- End-to-end tests carry the `e2e` build tag: `go test -tags e2e ./e2e`. They run on ubuntu and macOS CI.
+  - Docker tests are skipped without a reachable daemon and `docker` CLI (the tests may use the CLI for their own containers, portwhy never does). They build a `FROM scratch` image from `e2e/testdata/listener`, so nothing is pulled.
+  - The systemd test starts a transient system unit with `sudo -n`. It runs only with `PORTWHY_E2E_SYSTEMD=1`; set that on disposable machines only.
+  - On ubuntu CI both are mandatory (`PORTWHY_E2E_REQUIRE_DOCKER=1`, `PORTWHY_E2E_SYSTEMD=1`): a missing prerequisite fails the job. launchd has no end-to-end test.
 
 ## Commands
 

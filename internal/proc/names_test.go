@@ -12,12 +12,12 @@ import (
 
 func TestPSReaderNames_AsksOnceForAllPIDs(t *testing.T) {
 	fake := &execx.Fake{Responses: map[string][]byte{
-		"ps -o pid=,comm= -p 42,7": []byte("    7 /usr/local/bin/nginx\n   42 /Applications/My App.app/Contents/MacOS/My App\n"),
+		"ps -o pid=,comm= -p 42,7,9": []byte("    7 /usr/local/bin/nginx\n   42 /Applications/My App.app/Contents/MacOS/My App\n    9 php-fpm: master process (/opt/homebrew/etc/php/8.4/php-fpm.conf)\n"),
 	}}
 
-	got := newPSReader(fake).Names(context.Background(), []int{42, 7})
+	got := newPSReader(fake).Names(context.Background(), []int{42, 7, 9})
 
-	want := map[int]string{7: "nginx", 42: "My App"}
+	want := map[int]string{7: "nginx", 9: "php-fpm", 42: "My App"}
 	if !maps.Equal(got, want) {
 		t.Errorf("Names() = %v, want %v", got, want)
 	}

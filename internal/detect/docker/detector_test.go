@@ -82,7 +82,7 @@ func publishing(ips ...string) []Container {
 }
 
 func newTestDetector(api API) *Detector {
-	d := New(api, DockerEngine)
+	d := New(DockerEngine, api)
 	d.now = func() time.Time { return time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC) }
 	return d
 }
@@ -370,7 +370,7 @@ func TestDetector_SilentFallbackOnHangingDaemon(t *testing.T) {
 	c.readTimeout = 100 * time.Millisecond
 
 	start := time.Now()
-	_, ok := New(c, DockerEngine).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
+	_, ok := New(DockerEngine, c).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
 
 	if ok {
 		t.Error("Detect() matched against a hanging daemon")
@@ -440,7 +440,97 @@ func TestTerminator_PropagatesError(t *testing.T) {
 	}
 }
 
+func TestDetector_TriesNextDaemonWhenOneDoesNotAnswer(t *testing.T) {
+	dead := &fakeAPI{listErr: errors.New("connection refused")}
+	alive := &fakeAPI{containers: fixtureContainers(t), inspect: fixtureInspect(t)}
+
+	got, ok := New(DockerEngine, dead, alive).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
+
+	if !ok {
+		t.Fatal("Detect() did not match through the second daemon")
+	}
+	if err := got.Terminator.Terminate(context.Background()); err != nil {
+		t.Fatalf("Terminate error: %v", err)
+	}
+	if len(alive.stoppedIDs) != 1 || len(dead.stoppedIDs) != 0 || len(dead.inspectIDs) != 0 {
+		t.Errorf("wrong daemon used: alive stopped %v, dead stopped %v, inspected %v", alive.stoppedIDs, dead.stoppedIDs, dead.inspectIDs)
+	}
+}
+
+func TestDetector_FirstAnsweringDaemonWins(t *testing.T) {
+	first := &fakeAPI{containers: publishing("0.0.0.0")}
+	second := &fakeAPI{containers: fixtureContainers(t)}
+
+	_, ok := New(DockerEngine, first, second).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
+
+	if ok {
+		t.Error("Detect() used the containers of a lower-priority daemon")
+	}
+}
+
+func TestDetector_HangingDaemonsAreAskedAtOnce(t *testing.T) {
+	release := make(chan struct{})
+	first := startDaemon(t, httpBlock(release))
+	second := startDaemon(t, httpBlock(release))
+	answering := startDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(fixture(t, "containers.json"))
+	}))
+	t.Cleanup(func() { close(release) })
+	client := func(path string) API {
+		c := NewClient(path)
+		c.readTimeout = 500 * time.Millisecond
+		return c
+	}
+	d := New(DockerEngine, client(first), client(second), client(answering))
+
+	start := time.Now()
+	_, ok := d.Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
+
+	if !ok {
+		t.Fatal("Detect() did not reach the answering daemon")
+	}
+	// One after the other the two hanging daemons would take 1 s.
+	if elapsed := time.Since(start); elapsed > 950*time.Millisecond {
+		t.Errorf("Detect() took %v, want about one read timeout", elapsed)
+	}
+}
+
+func TestDetector_NoDaemonNeverMatches(t *testing.T) {
+	if _, ok := New(DockerEngine).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil); ok {
+		t.Error("Detect() matched without any daemon")
+	}
+}
+
 // httpBlock returns a handler that never answers until release is closed.
 func httpBlock(release <-chan struct{}) http.Handler {
 	return http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release })
+}
+
+func TestDetector_HostProcessFactsAreLabelledAsHost(t *testing.T) {
+	inspect := fixtureInspect(t)
+	api := &fakeAPI{containers: fixtureContainers(t), inspect: inspect}
+	owner := &proc.Process{
+		PID: 900, Name: "docker-proxy", Cmdline: []string{"docker-proxy", "-host-port", "8125"}, User: "root",
+		Cwd: "/", Started: inspect.State.StartedAt.Add(-time.Hour), Ancestors: []proc.Ancestor{{PID: 1, Name: "systemd"}},
+	}
+
+	got, ok := newTestDetector(api).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), owner)
+
+	if !ok {
+		t.Fatal("Detect() did not match")
+	}
+	want := map[string]string{
+		"Host command":    "docker-proxy -host-port 8125",
+		"Host user":       "root",
+		"Host cwd":        "/",
+		"Host started by": "docker-proxy ← systemd",
+		"Since":           inspect.State.StartedAt.Local().Format("2006-01-02 15:04"),
+		"Command":         "",
+		"User":            "",
+	}
+	for k, v := range want {
+		if g := detail(got.Details, k); g != v {
+			t.Errorf("detail %q = %q, want %q", k, g, v)
+		}
+	}
 }

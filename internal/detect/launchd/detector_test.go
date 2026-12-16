@@ -311,3 +311,34 @@ func TestDetector_UnlabelledChainFallsBack(t *testing.T) {
 		t.Errorf("Detect() = %v, %v, want no match", got, ok)
 	}
 }
+
+// facts fills p with everything a service explanation should repeat.
+func facts(p *proc.Process) *proc.Process {
+	p.Cmdline = []string{"server", "--port", "3000"}
+	p.User = "www"
+	p.Cwd = "/srv/app"
+	p.Ancestors = []proc.Ancestor{{PID: 1, Name: "init"}}
+	return p
+}
+
+func TestDetector_ExplainsProcessFacts(t *testing.T) {
+	p := facts(process(3884, 1, "php-fpm"))
+
+	got, ok := newTestDetector(listRunner(t), &execx.Fake{}, testUID).Detect(context.Background(), testSocket, p)
+
+	if !ok {
+		t.Fatal("Detect() did not match")
+	}
+	want := map[string]string{
+		"Command":    "server --port 3000",
+		"User":       "www",
+		"Cwd":        "/srv/app",
+		"Started by": p.Name + " ← init",
+		"Since":      p.Started.Local().Format("2006-01-02 15:04"),
+	}
+	for k, v := range want {
+		if g := detail(got.Details, k); g != v {
+			t.Errorf("detail %q = %q, want %q", k, g, v)
+		}
+	}
+}

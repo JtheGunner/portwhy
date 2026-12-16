@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
-	"path"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,36 +21,30 @@ const (
 	systemdUnitLabel = "PODMAN_SYSTEMD_UNIT"
 )
 
-// vmHelpers are the processes that forward published ports out of a VM.
-var vmHelpers = []string{
-	"com.docker.backend", "com.docker.vpnkit", "vpnkit", // Docker Desktop
-	"OrbStack Helper", // OrbStack
-	"limactl",         // Lima, Colima, Rancher Desktop
-	"gvproxy",         // Podman Machine
-}
-
 // Detector explains a socket whose port a running container publishes. It
 // matches on the published port and address, because under Docker Desktop,
 // Colima and OrbStack the listener is a VM helper. The owning process only
 // matters when such a helper binds loopback (see publishedOn). One Detector asks
-// one engine. The container list is fetched at most once per Detector; when the
-// daemon is unreachable the Detector never matches, so the next detector in the
+// one engine, which may be reachable through several sockets. They are asked at
+// most once per Detector and the first one that answers, in the given order, is
+// used; when none does, the Detector never matches, so the next detector in the
 // chain takes over.
 type Detector struct {
-	api API
-	now func() time.Time
+	apis []API
+	now  func() time.Time
 
 	once       sync.Once
+	api        API // the daemon that answered
 	containers []Container
 
 	identify sync.Once
 	kind     Engine
 }
 
-// New returns a Detector that asks api for the container list. implied is the
-// engine assumed when the daemon does not say what it is.
-func New(api API, implied Engine) *Detector {
-	return &Detector{api: api, now: time.Now, kind: implied}
+// New returns a Detector for the daemons behind apis, the preferred one first.
+// implied is the engine assumed when the daemon does not say what it is.
+func New(implied Engine, apis ...API) *Detector {
+	return &Detector{apis: apis, now: time.Now, kind: implied}
 }
 
 // Detect implements detect.Detector.
@@ -75,9 +67,7 @@ func (d *Detector) Detect(ctx context.Context, s socket.Socket, p *proc.Process)
 	// The inspect call is best effort: without it the container is still
 	// explained and stoppable, only uptime and restart policy are missing.
 	if in, err := d.api.InspectContainer(ctx, container.ID); err == nil {
-		if started := in.State.StartedAt; !started.IsZero() {
-			e.Details = append(e.Details, detect.Detail{Key: "Uptime", Value: detect.FormatUptime(d.now().Sub(started))})
-		}
+		e.Details = append(e.Details, detect.UptimeDetails(in.State.StartedAt, d.now())...)
 		policy := in.HostConfig.RestartPolicy.Name
 		if policy != "" && policy != "no" {
 			e.Details = append(e.Details, detect.Detail{Key: "Restart policy", Value: textutil.Clean(policy)})
@@ -86,22 +76,33 @@ func (d *Detector) Detect(ctx context.Context, s socket.Socket, p *proc.Process)
 			e.Hints = append(e.Hints, fmt.Sprintf("restart policy %q: the container comes back after a Docker restart", policy))
 		}
 	}
+	e.Details = append(e.Details, hostDetails(p)...)
 	if unit := container.Labels[systemdUnitLabel]; engine == PodmanEngine && unit != "" {
 		e.Hints = append(e.Hints, fmt.Sprintf("systemd unit %q manages this container and may start it again; stop the unit to keep it down", textutil.Clean(unit)))
 	}
 	return e, true
 }
 
+// hostDetails describes the local process holding the port, which forwards to
+// the container and is not part of it. The "Host " prefix keeps its facts apart
+// from those of the container. p is nil when the owner is not visible.
+func hostDetails(p *proc.Process) []detect.Detail {
+	if p == nil {
+		return nil
+	}
+	details := detect.OwnerDetails(*p)
+	for i := range details {
+		details[i].Key = "Host " + strings.ToLower(details[i].Key)
+	}
+	return details
+}
+
 // find returns the container publishing the socket's port, protocol and
 // address. p is the socket's owner, nil when it is not visible.
 func (d *Detector) find(ctx context.Context, s socket.Socket, p *proc.Process) (Container, Port, bool) {
-	d.once.Do(func() {
-		// A failed fetch leaves the list empty and is not retried: every port
-		// of the run then falls through to the next detector at once.
-		if cs, err := d.api.ListContainers(ctx); err == nil {
-			d.containers = cs
-		}
-	})
+	// A failed fetch is not retried: every port of the run then falls through
+	// to the next detector at once.
+	d.once.Do(func() { d.connect(ctx) })
 	for _, c := range d.containers {
 		for _, port := range c.Ports {
 			if port.PublicPort == s.Port && strings.EqualFold(port.Type, string(s.Protocol)) && publishedOn(port.IP, s.Addr, p) {
@@ -110,6 +111,39 @@ func (d *Detector) find(ctx context.Context, s socket.Socket, p *proc.Process) (
 		}
 	}
 	return Container{}, Port{}, false
+}
+
+// connect asks all daemons at once, so that hanging ones cost one timeout
+// rather than one each, and keeps the answer of the first in order that
+// succeeded.
+func (d *Detector) connect(ctx context.Context) {
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+
+	type answer struct {
+		containers []Container
+		err        error
+	}
+	answers := make([]chan answer, len(d.apis))
+	for i, api := range d.apis {
+		answers[i] = make(chan answer, 1)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cs, err := api.ListContainers(ctx)
+			answers[i] <- answer{cs, err}
+		}()
+	}
+	for i, ch := range answers {
+		if a := <-ch; a.err == nil {
+			d.api, d.containers = d.apis[i], a.containers
+			return
+		}
+	}
 }
 
 // publishedOn reports whether a socket bound to addr and owned by owner can be
@@ -140,17 +174,8 @@ func publishedOn(ip string, addr netip.Addr, owner *proc.Process) bool {
 
 // isVMHelper reports whether p forwards ports for a container VM.
 func isVMHelper(p *proc.Process) bool {
-	if p == nil {
-		return false
-	}
-	// Linux truncates the process name, so the executable is checked too.
-	if slices.Contains(vmHelpers, p.Name) || len(p.Cmdline) > 0 && slices.Contains(vmHelpers, path.Base(p.Cmdline[0])) {
-		return true
-	}
-	// Lima forwards through an SSH control master that renames itself to
-	// "ssh: <instance directory>/ssh.sock [mux]".
-	title := strings.Join(p.Cmdline, " ")
-	return strings.HasPrefix(title, "ssh: ") && strings.Contains(title, "lima/") && strings.Contains(title, "/ssh.sock [mux]")
+	h, ok := HelperOf(p)
+	return ok && h.vm
 }
 
 // containerName returns the container's first name without the leading slash,

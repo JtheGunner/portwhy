@@ -356,6 +356,8 @@ func (f *freeingSockets) Sockets(context.Context) ([]socket.Socket, error) {
 
 func killDeps(t kill.Terminator, c socket.Collector) (Deps, *bytes.Buffer) {
 	d, _, stderr := testDeps(fakeSockets{})
+	// Prompts need the explanation on screen.
+	d.IsTTY = true
 	d.Sockets = c
 	d.Detector = fixedDetector{t}
 	return d, stderr
@@ -823,18 +825,55 @@ func TestRun_KillNeedsStderrTTYForPrompt(t *testing.T) {
 	}
 }
 
-func TestRun_KillPromptDoesNotNeedStdoutTTY(t *testing.T) {
-	c := &freeingSockets{}
-	ft := &fakeTerminator{describe: "x", onTerm: func() { c.freed = true }}
-	d, _ := killDeps(ft, c)
+// With stdout redirected the explanation is not on screen, so nobody is asked
+// to confirm blindly.
+func TestRun_KillDoesNotPromptWhenStdoutIsRedirected(t *testing.T) {
+	ft := &fakeTerminator{describe: "x"}
+	d, stderr := killDeps(ft, &freeingSockets{})
 	d.IsTTY, d.StdinIsTTY, d.StderrIsTTY = false, true, true
 	d.Stdin = strings.NewReader("y\n")
 
-	if got := Run(context.Background(), d, []string{"3000"}, Flags{Kill: true}); got != 0 {
-		t.Errorf("exit = %d, want 0", got)
+	got := Run(context.Background(), d, []string{"3000"}, Flags{Kill: true})
+
+	if got != 3 {
+		t.Errorf("exit = %d, want 3", got)
 	}
-	if ft.calls != 1 {
-		t.Errorf("Terminate calls = %d, want 1", ft.calls)
+	if ft.calls != 0 {
+		t.Errorf("Terminate calls = %d, want 0", ft.calls)
+	}
+	if strings.Contains(stderr.String(), "[y/N]") {
+		t.Errorf("stderr = %q, want no prompt", stderr.String())
+	}
+	const want = "Port 3000: stdout is redirected so the explanation is not on screen; run without redirection or use --yes"
+	if !strings.Contains(stderr.String(), want) {
+		t.Errorf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
+func TestRun_KillYesAndDryRunIgnoreRedirectedStdout(t *testing.T) {
+	for name, tc := range map[string]struct {
+		flags Flags
+		calls int
+	}{
+		"yes":     {Flags{Kill: true, Yes: true}, 1},
+		"dry run": {Flags{Kill: true, DryRun: true}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &freeingSockets{}
+			ft := &fakeTerminator{describe: "x", onTerm: func() { c.freed = true }}
+			d, stderr := killDeps(ft, c)
+			d.IsTTY, d.StdinIsTTY, d.StderrIsTTY = false, true, true
+
+			if got := Run(context.Background(), d, []string{"3000"}, tc.flags); got != 0 {
+				t.Errorf("exit = %d, want 0", got)
+			}
+			if ft.calls != tc.calls {
+				t.Errorf("Terminate calls = %d, want %d", ft.calls, tc.calls)
+			}
+			if strings.Contains(stderr.String(), "redirected") {
+				t.Errorf("stderr = %q, want no redirection hint", stderr.String())
+			}
+		})
 	}
 }
 
@@ -950,5 +989,62 @@ func TestRun_KillTakenAgainAfterFirstStopExit3(t *testing.T) {
 
 	if got != 3 || !strings.Contains(stderr.String(), "still busy") {
 		t.Errorf("exit = %d, want 3 and the still-busy error\nstderr: %s", got, stderr)
+	}
+}
+
+func TestRun_DryRunWithoutKillExit2(t *testing.T) {
+	d, stdout, stderr := testDeps(fakeSockets{sockets: []socket.Socket{listener(3000, 42)}})
+
+	got := Run(context.Background(), d, []string{"3000"}, Flags{DryRun: true})
+
+	if got != 2 || stderr.String() != "portwhy: --dry-run requires --kill\n" || stdout.Len() != 0 {
+		t.Errorf("exit = %d, stdout = %q, stderr = %q, want 2 and only the error", got, stdout.String(), stderr.String())
+	}
+}
+
+func TestRun_ForceShowsTheCommandThatRuns(t *testing.T) {
+	term := kill.NewProcessTerminator(proc.Process{PID: 42, Name: "node"}, nil, 1234, nil)
+	for name, flags := range map[string]Flags{
+		"text": {Kill: true, Force: true, DryRun: true},
+		"json": {Kill: true, Force: true, DryRun: true, JSON: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, stdout, stderr := testDeps(fakeSockets{})
+			d.Sockets = &freeingSockets{}
+			d.Detector = fixedDetector{term}
+
+			Run(context.Background(), d, []string{"3000"}, flags)
+
+			if !strings.Contains(stdout.String(), "kill -KILL 42 (node)") || strings.Contains(stdout.String(), "-TERM") {
+				t.Errorf("stdout does not show the command that runs:\n%s", stdout.String())
+			}
+			if !strings.Contains(stderr.String(), "would execute: kill -KILL 42 (node)") {
+				t.Errorf("stderr = %q, want the same command", stderr.String())
+			}
+		})
+	}
+}
+
+func TestRun_KillStillBusyNamesThePortOnce(t *testing.T) {
+	d, stderr := killDeps(&fakeTerminator{describe: "x"}, &freeingSockets{})
+
+	Run(context.Background(), d, []string{"3000"}, Flags{Kill: true, Yes: true})
+
+	for _, line := range strings.Split(stderr.String(), "\n") {
+		if strings.Contains(line, "still busy") && strings.Count(line, "3000") != 1 {
+			t.Errorf("line %q, want the port number exactly once", line)
+		}
+	}
+}
+
+func TestRun_KillTwoHoldersRedirectedStdoutSaysSoOnce(t *testing.T) {
+	d, stderr := killDeps(nil, twoHolders{stopped: map[int]bool{}})
+	d.Detector = pidDetector{42: &fakeTerminator{describe: "kill -TERM 42"}, 43: &fakeTerminator{describe: "kill -TERM 43"}}
+	d.IsTTY, d.StdinIsTTY, d.StderrIsTTY = false, true, true
+
+	code := Run(context.Background(), d, []string{"3000"}, Flags{Kill: true})
+
+	if code != 3 || strings.Count(stderr.String(), stdoutRedirectedDetail) != 1 {
+		t.Errorf("exit = %d, stderr = %q, want 3 and the reason once", code, stderr.String())
 	}
 }

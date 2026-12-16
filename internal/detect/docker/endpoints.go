@@ -2,53 +2,52 @@ package docker
 
 import (
 	"path/filepath"
-	"slices"
 	"strconv"
-	"strings"
 )
 
 const rootfulPodmanSocket = "/run/podman/podman.sock"
 
 // SocketEnv is what the socket search depends on.
 type SocketEnv struct {
-	GOOS          string
-	DockerHost    string // $DOCKER_HOST
-	ContainerHost string // $CONTAINER_HOST
-	XDGRuntimeDir string // $XDG_RUNTIME_DIR
-	UID           int
-	Home          string
-	TmpDir        string // $TMPDIR
+	GOOS   string
+	Getenv func(string) string
+	UID    int
+	Home   string
 }
 
-// Endpoint is one API socket and the engine implied by how it was found.
+// Endpoint is the API sockets of one engine, the preferred one first, and the
+// engine implied by how they were found.
 type Endpoint struct {
-	Path   string
+	Paths  []string
 	Engine Engine
 }
 
-// FindEndpoints returns the API sockets to ask: the Docker socket of FindSocket
-// first, then the Podman sockets. Paths that resolve to the same socket are
-// listed once.
+// FindEndpoints returns what to ask: the Docker sockets of FindSockets as one
+// endpoint, of which the first that answers counts, then every Podman socket on
+// its own, so that all of them are asked. Paths that resolve to the same socket
+// are listed once. A Docker path that is an alias of a Podman socket, such as a
+// linked docker.sock, is left to Podman: it must not stand in for Docker.
 func FindEndpoints(env SocketEnv, isSocket func(string) bool, resolve func(string) string) []Endpoint {
-	var found []Endpoint
-	if path := FindSocket(env.DockerHost, env.Home, isSocket); path != "" {
-		found = append(found, Endpoint{Path: path, Engine: DockerEngine})
-	}
+	var podman []Endpoint
+	seen := map[string]bool{}
 	for _, path := range FindPodmanSockets(env, isSocket) {
-		found = append(found, Endpoint{Path: path, Engine: PodmanEngine})
+		if target := resolve(path); !seen[target] {
+			seen[target] = true
+			podman = append(podman, Endpoint{Paths: []string{path}, Engine: PodmanEngine})
+		}
 	}
 
-	var out []Endpoint
-	var seen []string
-	for _, e := range found {
-		target := resolve(e.Path)
-		if slices.Contains(seen, target) {
-			continue
+	var dockerPaths []string
+	for _, path := range FindSockets(env.Getenv, env.Home, isSocket) {
+		if target := resolve(path); !seen[target] {
+			seen[target] = true
+			dockerPaths = append(dockerPaths, path)
 		}
-		seen = append(seen, target)
-		out = append(out, e)
 	}
-	return out
+	if len(dockerPaths) == 0 {
+		return podman
+	}
+	return append([]Endpoint{{Paths: dockerPaths, Engine: DockerEngine}}, podman...)
 }
 
 // FindPodmanSockets returns the Podman API sockets that exist, in this order:
@@ -56,11 +55,11 @@ func FindEndpoints(env SocketEnv, isSocket func(string) bool, resolve func(strin
 // Machine.
 func FindPodmanSockets(env SocketEnv, isSocket func(string) bool) []string {
 	var candidates []string
-	if path, ok := strings.CutPrefix(env.ContainerHost, unixScheme); ok && path != "" {
+	if path := unixPath(env.Getenv("CONTAINER_HOST")); path != "" {
 		candidates = append(candidates, path)
 	}
-	if env.XDGRuntimeDir != "" {
-		candidates = append(candidates, filepath.Join(env.XDGRuntimeDir, "podman", "podman.sock"))
+	if runtimeDir := env.Getenv("XDG_RUNTIME_DIR"); runtimeDir != "" {
+		candidates = append(candidates, filepath.Join(runtimeDir, "podman", "podman.sock"))
 	}
 	candidates = append(candidates,
 		filepath.Join("/run/user", strconv.Itoa(env.UID), "podman", "podman.sock"),
@@ -68,8 +67,8 @@ func FindPodmanSockets(env SocketEnv, isSocket func(string) bool) []string {
 	)
 	if env.GOOS == "darwin" {
 		// An unset variable must not turn these into relative or shared paths.
-		if env.TmpDir != "" {
-			candidates = append(candidates, filepath.Join(env.TmpDir, "podman", "podman-machine-default-api.sock"))
+		if tmpDir := env.Getenv("TMPDIR"); tmpDir != "" {
+			candidates = append(candidates, filepath.Join(tmpDir, "podman", "podman-machine-default-api.sock"))
 		}
 		if env.Home != "" {
 			candidates = append(candidates, filepath.Join(env.Home, ".local", "share", "containers", "podman", "machine", "podman.sock"))

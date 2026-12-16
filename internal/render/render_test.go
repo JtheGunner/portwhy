@@ -50,7 +50,7 @@ func dockerReport() report.PortReport {
 		Findings: []report.Finding{{
 			Socket: socket.Socket{Port: 5432, Protocol: socket.TCP, Addr: netip.MustParseAddr("0.0.0.0"), State: socket.Listen, PID: 812},
 			Process: &proc.Process{
-				PID: 812, PPID: 1, Name: "postgres", Cmdline: []string{"postgres", "-D", "/data"},
+				PID: 812, PPID: 1, Name: "docker-proxy", Cmdline: []string{"docker-proxy", "-host-port", "5432"},
 				User: "root", Started: time.Date(2026, 11, 9, 8, 30, 0, 0, time.UTC),
 				Ancestors: []proc.Ancestor{{PID: 1, Name: "init"}},
 			},
@@ -59,7 +59,12 @@ func dockerReport() report.PortReport {
 				Title:  `Docker container "db" (postgres:16)`,
 				Details: []detect.Detail{
 					{Key: "Mapping", Value: "5432→5432"},
-					{Key: "up", Value: "3 days"},
+					{Key: "Uptime", Value: "3d 0h"},
+					{Key: "Since", Value: "2026-11-09 08:30"},
+					{Key: "Host command", Value: "docker-proxy -host-port 5432"},
+					{Key: "Host user", Value: "root"},
+					{Key: "Host cwd", Value: "/"},
+					{Key: "Host started by", Value: "docker-proxy ← systemd"},
 				},
 				Hints:      []string{`restart policy "always": it comes back after a restart`},
 				Terminator: fakeTerminator("docker stop db"),
