@@ -238,14 +238,32 @@ func TestE2E_ExplainsRealListener(t *testing.T) {
 }
 
 // udpUnused reports whether no socket at all, visible or not, holds port over
-// UDP. The bind on the wildcard address conflicts with every other one.
+// UDP. A bind on a wildcard address conflicts with every other one, but only
+// within its address family, so both are tried.
 func udpUnused(port int) bool {
-	c, err := net.ListenPacket("udp", ":"+strconv.Itoa(port))
-	if err != nil {
-		return false
+	for network, host := range map[string]string{"udp4": "0.0.0.0", "udp6": "::"} {
+		c, err := net.ListenPacket(network, net.JoinHostPort(host, strconv.Itoa(port)))
+		if err != nil {
+			return false
+		}
+		_ = c.Close()
 	}
-	_ = c.Close()
 	return true
+}
+
+func TestE2E_UDPUnusedSeesEveryAddressFamily(t *testing.T) {
+	for network, address := range map[string]string{"udp4": "0.0.0.0:0", "udp6": "[::]:0"} {
+		c, err := net.ListenPacket(network, address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := c.LocalAddr().(*net.UDPAddr).Port
+
+		if udpUnused(port) {
+			t.Errorf("%s: port %d counts as unused while it is held", network, port)
+		}
+		_ = c.Close()
+	}
 }
 
 // logHolders records what holds port, so that a failed kill can be explained.
