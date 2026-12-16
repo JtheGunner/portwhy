@@ -13,7 +13,10 @@ const linuxClockTicks = 100
 
 // NewReader returns a Reader backed by the procfs mounted at root, normally
 // "/proc". An empty root defaults to "/proc".
-func NewReader(root string) Reader {
+func NewReader(root string) interface {
+	Reader
+	Namer
+} {
 	if root == "" {
 		root = "/proc"
 	}

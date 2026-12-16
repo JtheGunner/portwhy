@@ -29,6 +29,7 @@ func DefaultDeps() Deps {
 	return Deps{
 		Sockets:     socket.NewCollector(""),
 		Procs:       procs,
+		Names:       procs,
 		Detector:    newDetector(detect.NewGeneric(procs, os.Getpid()), systemdDetectors(procs)...),
 		Stdout:      os.Stdout,
 		Stderr:      os.Stderr,

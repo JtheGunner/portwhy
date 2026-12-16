@@ -37,6 +37,12 @@ type Process struct {
 	Ancestors []Ancestor
 }
 
+// Namer looks up the names of several processes at once, far cheaper than a
+// Read per PID. PIDs that cannot be read are missing from the result.
+type Namer interface {
+	Names(ctx context.Context, pids []int) map[int]string
+}
+
 // Reader reads a process by PID.
 type Reader interface {
 	Read(ctx context.Context, pid int) (Process, error)

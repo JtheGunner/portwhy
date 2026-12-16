@@ -30,6 +30,7 @@ func DefaultDeps() Deps {
 	return Deps{
 		Sockets:     socket.NewDarwinCollector(runner),
 		Procs:       procs,
+		Names:       procs,
 		Detector:    newDetector(detect.NewGeneric(procs, os.Getpid()), launchdDetector),
 		Stdout:      os.Stdout,
 		Stderr:      os.Stderr,

@@ -199,7 +199,13 @@ With port arguments (single ports or ranges), `0` and `1` follow the real occupa
 
 ## ⌨️ Shell completion
 
-Tab completes flags and the values of `--source` (`portwhy --source d<Tab>` → `docker`).
+Tab completes flags, busy ports and the values of `--source` (`portwhy --source d<Tab>` → `docker`).
+
+- `portwhy <Tab>` lists the listening TCP ports below 32768, each with its process name, followed by the flags.
+- After a digit (`portwhy 5<Tab>`), every matching port is listed, including UDP ports and ports from 32768 on.
+- Ports and flags that are already on the command line are left out.
+
+Ports of other users' processes can appear without a name. On recent macOS versions, shells that Apple does not ship (for example bash or fish from Homebrew) may not list those ports at all.
 
 With Homebrew the completions for bash, zsh and fish are installed automatically. Restart your shell to pick them up. For a manual install, load the script once:
 

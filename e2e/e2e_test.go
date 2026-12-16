@@ -263,6 +263,17 @@ func TestE2E_JSONHasVersion1(t *testing.T) {
 	}
 }
 
+func TestE2E_CompletionSuggestsBusyPort(t *testing.T) {
+	port, _ := startListener(t)
+	typed := strconv.Itoa(port)
+
+	stdout, stderr, code := portwhy(t, "__complete", typed)
+
+	if code != 0 || !strings.Contains(stdout, typed+"\t") {
+		t.Errorf("exit code = %d, want %s with a process name in %q\nstderr: %s", code, typed, stdout, stderr)
+	}
+}
+
 func TestE2E_CompletionScripts(t *testing.T) {
 	for _, shell := range []string{"bash", "zsh", "fish"} {
 		t.Run(shell, func(t *testing.T) {

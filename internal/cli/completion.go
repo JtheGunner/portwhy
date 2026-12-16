@@ -1,10 +1,20 @@
 package cli
 
 import (
+	"context"
+	"errors"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+
+	"github.com/JtheGunner/portwhy/internal/portspec"
+	"github.com/JtheGunner/portwhy/internal/socket"
+	"github.com/JtheGunner/portwhy/internal/textutil"
 )
 
 // completeSources suggests the --source values. The flag is comma-separated, so
@@ -29,8 +39,102 @@ func completeSources(_ *cobra.Command, _ []string, toComplete string) ([]string,
 	return suggestions, cobra.ShellCompDirectiveNoFileComp
 }
 
-// completeNoFiles keeps the shell from suggesting file names for the port
-// arguments; portwhy takes port numbers and ranges only.
-func completeNoFiles(_ *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
-	return nil, cobra.ShellCompDirectiveNoFileComp
+const (
+	// completionTimeout keeps a Tab press from hanging on a slow port query.
+	completionTimeout = time.Second
+	// firstHighPort is where Linux starts to hand out ephemeral ports. Ports
+	// from here on are only suggested once a digit is typed.
+	firstHighPort = 32768
+)
+
+// completePortsAndFlags suggests the busy ports and, on an empty word, the
+// flags; cobra itself only lists flags after a "-". File names are never
+// suggested.
+func completePortsAndFlags(d Deps) cobra.CompletionFunc {
+	return func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		suggestions := portSuggestions(cmd.Context(), d, args, toComplete)
+		if toComplete == "" {
+			suggestions = append(suggestions, flagSuggestions(cmd)...)
+		}
+		return suggestions, cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveKeepOrder
+	}
+}
+
+// portSuggestions lists the listening ports that start with toComplete and are
+// not among args. Without any input only TCP ports below firstHighPort are
+// listed. It reads the sockets only, without detecting causes, and suggests
+// nothing when they cannot be read.
+func portSuggestions(ctx context.Context, d Deps, args []string, toComplete string) []string {
+	ctx, cancel := context.WithTimeout(ctx, completionTimeout)
+	defer cancel()
+
+	sockets, err := d.Sockets.Sockets(ctx)
+	if err != nil && !errors.Is(err, socket.ErrRestricted) {
+		return nil
+	}
+
+	given := givenPorts(args)
+	holders := make(map[uint16][]int)
+	var pids []int
+	for _, s := range sockets {
+		hidden := toComplete == "" && (s.Protocol != socket.TCP || s.Port >= firstHighPort)
+		if s.State != socket.Listen || hidden || given[s.Port] ||
+			!strings.HasPrefix(strconv.Itoa(int(s.Port)), toComplete) {
+			continue
+		}
+		holders[s.Port] = append(holders[s.Port], s.PID)
+		if s.PID > 0 && !slices.Contains(pids, s.PID) {
+			pids = append(pids, s.PID)
+		}
+	}
+
+	var names map[int]string
+	if d.Names != nil {
+		names = d.Names.Names(ctx, pids)
+	}
+	var suggestions []string
+	for _, port := range slices.Sorted(maps.Keys(holders)) {
+		number := strconv.Itoa(int(port))
+		suggestion := number
+		for _, pid := range holders[port] {
+			if name := textutil.Clean(names[pid]); name != "" {
+				// The port keeps descriptions unique, so zsh does not merge
+				// equally named entries into one wide row.
+				suggestion += "\t" + name + " (:" + number + ")"
+				break
+			}
+		}
+		suggestions = append(suggestions, suggestion)
+	}
+	return suggestions
+}
+
+// givenPorts returns the ports that args already name, ranges included.
+// Arguments that are not ports are ignored.
+func givenPorts(args []string) map[uint16]bool {
+	given := make(map[uint16]bool)
+	for _, arg := range args {
+		ports, err := portspec.Parse([]string{arg})
+		if err != nil {
+			continue
+		}
+		for _, port := range ports {
+			given[port] = true
+		}
+	}
+	return given
+}
+
+// flagSuggestions lists the long flags that can still be added. A flag already
+// given is left out unless it is repeatable.
+func flagSuggestions(cmd *cobra.Command) []string {
+	var suggestions []string
+	cmd.Flags().VisitAll(func(f *pflag.Flag) {
+		_, repeatable := f.Value.(pflag.SliceValue)
+		if f.Hidden || f.Deprecated != "" || (f.Changed && !repeatable) {
+			return
+		}
+		suggestions = append(suggestions, "--"+f.Name+"\t"+f.Usage)
+	})
+	return suggestions
 }

@@ -15,8 +15,10 @@ import (
 // Deps bundles everything Run needs from the outside world, so tests can
 // substitute fakes.
 type Deps struct {
-	Sockets  socket.Collector
-	Procs    proc.Reader
+	Sockets socket.Collector
+	Procs   proc.Reader
+	// Names labels the ports that shell completion suggests.
+	Names    proc.Namer
 	Detector detect.Detector
 	Stdout   io.Writer
 	Stderr   io.Writer
