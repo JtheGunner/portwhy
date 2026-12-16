@@ -186,7 +186,7 @@ With port arguments (single ports or ranges), `0` and `1` follow the real occupa
 ## 🛡️ Stopping safely
 
 > [!IMPORTANT]
-> Stopping is always an explicit, confirmed action. The prompt appears only when stdin and stdout are terminals.
+> Stopping is always an explicit, confirmed action. The prompt appears only when stdin and stderr are terminals.
 
 - Each source is stopped the way it expects: `docker stop`, `systemctl stop`, `launchctl bootout`, `brew services stop`, or a signal for a plain process.
 - portwhy never stops PID 1 or itself, re-checks the process start time before signalling (PID reuse), and verifies afterwards that the port is free.

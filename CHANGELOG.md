@@ -5,9 +5,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-16
+
 ### Added
 - `--plain` prints one tab-separated line per socket (port, protocol, address, PID, source, name) for `grep` and `awk`. Combining it with `--json` is an error.
 - A systemd explanation shows whether the port holder is the main process of the unit or a child, and hints that `systemctl stop` ends the whole unit.
+
+### Changed
+- macOS: portwhy reads the socket list from the kernel instead of `netstat`. Some callers, for example `npm` scripts, `node` and Go programs, only get to see their own sockets. portwhy then exits with code `2` for a port it cannot judge and marks listings as incomplete.
+- Ctrl-C during `--kill` stops at once, also at a prompt, and exits with code `130`.
+- `--force` without `--kill` is an error.
+- The confirmation prompt appears when stdin and stderr are terminals.
+
+### Fixed
+- macOS 27: ports held by other users are no longer reported as free.
+- macOS: long IPv6 addresses are shown in full and no longer produce a second, hidden holder.
+- Processes are detected under non-English locales.
+- A Docker container is matched by its bind address as well as its port.
+- A port that `--source` hides is no longer reported as free.
+- Process names with spaces are no longer cut off on macOS.
+- `--kill` skips the remaining findings once a stop has freed the port.
+- `--dry-run` reports protected and invisible targets correctly.
 
 ## [0.3.0] - 2026-11-12
 
@@ -57,7 +75,8 @@ First release.
 - Shell completion for bash, zsh and fish via `portwhy completion <shell>`.
 - Pre-built binaries for macOS and Linux on amd64 and arm64, and a Homebrew tap (`JtheGunner/tap`).
 
-[Unreleased]: https://github.com/JtheGunner/portwhy/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/JtheGunner/portwhy/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/JtheGunner/portwhy/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/JtheGunner/portwhy/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/JtheGunner/portwhy/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/JtheGunner/portwhy/releases/tag/v0.1.0
