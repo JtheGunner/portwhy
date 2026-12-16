@@ -5,8 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- macOS: process details are collected once per run instead of per socket, so the overview of a busy machine takes well under a second instead of many seconds.
+
 ### Fixed
 - `--kill` no longer reports a failure when several processes hold a port and stopping all of them frees it.
+- Linux: every process that holds a socket is reported, not only the first one found, so an nginx master is no longer hidden behind one of its workers.
+- When a master and its workers share a port, `--kill` stops the master first, and the detail view names it and shows its stop command.
+- `--kill` no longer exits with code `3` when a single stop failed but the port ends up free.
+- The overview and `--expanded` name the parent process of a shared port, not the one with the lowest PID.
+- `--kill` no longer signals a service manager (such as `systemd --user`) that shares a socket with its service, and no longer stops that service when the manager would keep the port busy.
 - Shell completion no longer suggests flags after `--`.
 - macOS: a process that sets its own title is shown by its program name, for example `php-fpm` instead of `php-fpm.conf)`.
 
