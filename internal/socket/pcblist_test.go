@@ -159,3 +159,20 @@ func TestParsePcblist_ReportsSocketsOfOtherUsers(t *testing.T) {
 		}
 	}
 }
+
+func TestParsePcblist_GoneSocketDoesNotProveAFullView(t *testing.T) {
+	gone := pcblist(pcb(3000, 5000, 1, 127, 0, 0, 1), owner(0), tcpcb(10))
+
+	if _, got, err := parsePcblist(gone, TCP, 501); err != nil || got {
+		t.Errorf("otherUser = %v, %v, want false", got, err)
+	}
+}
+
+func TestParseLsofName_LinkLocalIndexIsDropped(t *testing.T) {
+	for _, name := range []string{"[fe80:4::1]:3000", "[fe80::1%en0]:3000"} {
+		addr, _, err := parseLsofName(name)
+		if err != nil || addr.WithZone("").String() != "fe80::1" {
+			t.Errorf("%s: addr = %v, %v, want fe80::1", name, addr, err)
+		}
+	}
+}

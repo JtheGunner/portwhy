@@ -51,7 +51,7 @@ type pcbEntry struct {
 // parsePcblist parses the socket list of one protocol. Like the other parsers
 // it returns TCP listeners and TIME_WAIT sockets plus unconnected UDP sockets
 // (reported as listeners), all with PID 0. otherUser reports whether the list
-// holds a socket, in any state, of a user other than self.
+// holds a listener of a user other than self.
 func parsePcblist(data []byte, protocol Protocol, self uint32) (sockets []Socket, otherUser bool, err error) {
 	if len(data) < pcblistEdgeLength || binary.LittleEndian.Uint32(data) != pcblistEdgeLength {
 		return nil, false, fmt.Errorf("%w: bad header", errPcblistLayout)
@@ -68,7 +68,6 @@ func parsePcblist(data []byte, protocol Protocol, self uint32) (sockets []Socket
 		if e.tcpState > tcpStateTimeWait {
 			return nil, false, fmt.Errorf("%w: TCP state %d", errPcblistLayout, e.tcpState)
 		}
-		otherUser = otherUser || e.hasUID && e.uid != self
 		if e.localPort == 0 {
 			continue
 		}
@@ -81,6 +80,8 @@ func parsePcblist(data []byte, protocol Protocol, self uint32) (sockets []Socket
 		default:
 			continue
 		}
+		// Only listeners count: a socket that is gone has no owner to report.
+		otherUser = otherUser || state == Listen && e.hasUID && e.uid != self
 		sockets = append(sockets, Socket{Port: e.localPort, Protocol: protocol, Addr: e.addr, State: state})
 	}
 	return sockets, otherUser, nil
@@ -154,13 +155,21 @@ func parsePCB(record []byte) (pcbEntry, error) {
 	case flags&flagIPv4 != 0:
 		e.addr = netip.AddrFrom4([4]byte(raw[12:]))
 	case flags&flagIPv6 != 0:
-		// The kernel keeps the interface index inside link-local addresses.
-		if addr := netip.AddrFrom16(raw); addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() {
-			raw[2], raw[3] = 0, 0
-		}
-		e.addr = netip.AddrFrom16(raw)
+		e.addr = unscoped(netip.AddrFrom16(raw))
 	default:
 		return pcbEntry{}, fmt.Errorf("%w: IP version flags %#x", errPcblistLayout, flags)
 	}
 	return e, nil
+}
+
+// unscoped drops the interface of a link-local IPv6 address, which the kernel
+// keeps inside the address and lsof may print there or as a zone.
+func unscoped(addr netip.Addr) netip.Addr {
+	addr = addr.WithZone("")
+	if !addr.Is6() || (!addr.IsLinkLocalUnicast() && !addr.IsLinkLocalMulticast()) {
+		return addr
+	}
+	raw := addr.As16()
+	raw[2], raw[3] = 0, 0
+	return netip.AddrFrom16(raw)
 }

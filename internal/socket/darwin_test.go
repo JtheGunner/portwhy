@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 
@@ -213,5 +214,40 @@ func TestDarwinCollector_ProbeFreeIgnoresTimeWait(t *testing.T) {
 
 	if free, err := (darwinCollector{}).ProbeFree(port); err != nil || !free {
 		t.Errorf("ProbeFree with a TIME_WAIT leftover = %v, %v, want true", free, err)
+	}
+}
+
+func TestRefused(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := &syscall.SockaddrInet4{Port: l.Addr().(*net.TCPAddr).Port, Addr: [4]byte{127, 0, 0, 1}}
+
+	if refused(address) {
+		t.Error("refused = true while listening")
+	}
+	_ = l.Close()
+	if !refused(address) {
+		t.Error("refused = false after close")
+	}
+}
+
+// Binding a specific address below 1024 is denied without root, which must not
+// turn into an error: a free port 1 is free, also with address reuse.
+func TestBindAll_PrivilegedPortWithoutRoot(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can bind every address")
+	}
+	address := &syscall.SockaddrInet4{Port: 1, Addr: [4]byte{127, 0, 0, 1}}
+	if !refused(address) {
+		t.Skip("something listens on 127.0.0.1:1")
+	}
+
+	for kind, want := range map[int]bool{syscall.SOCK_STREAM: true, syscall.SOCK_DGRAM: false} {
+		free, err := bindAll(kind, []syscall.Sockaddr{address}, true)
+		if err != nil || free != want {
+			t.Errorf("kind %d: bindAll = %v, %v, want %v", kind, free, err, want)
+		}
 	}
 }

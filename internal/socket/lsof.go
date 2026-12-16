@@ -91,7 +91,7 @@ func parseLsofName(name string) (netip.Addr, uint16, error) {
 	if err != nil {
 		return netip.Addr{}, 0, fmt.Errorf("address %q: %w", name, err)
 	}
-	return addr, port, nil
+	return unscoped(addr), port, nil
 }
 
 func parsePort(text string) (uint16, error) {

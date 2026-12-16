@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/JtheGunner/portwhy/internal/execx"
 )
@@ -57,7 +59,7 @@ func (c darwinCollector) Sockets(ctx context.Context) ([]Socket, error) {
 }
 
 // snapshot reads both sources. complete is false unless the kernel lists hold a
-// socket of another user, which a restricted view never does (system services
+// listener of another user, which a restricted view never does (system services
 // always have some), and every listener that lsof reports.
 func (c darwinCollector) snapshot(ctx context.Context) (owned, visible []Socket, complete bool, err error) {
 	owned, err = c.lsofSockets(ctx)
@@ -110,7 +112,8 @@ func readSysctl(name string) (data []byte, err error) {
 // ProbeFree implements PortProber. A bind without address reuse that succeeds
 // proves the port free, but it also fails on mere TIME_WAIT leftovers. Then
 // every local address is bound with address reuse, which only a live socket on
-// that same address blocks.
+// that same address blocks. Without root, ports below 1024 can only be bound on
+// the wildcard addresses; TCP then tries to connect to the other addresses.
 func (c darwinCollector) ProbeFree(port uint16) (bool, error) {
 	for _, kind := range []int{syscall.SOCK_STREAM, syscall.SOCK_DGRAM} {
 		free, err := bindAll(kind, wildcards(port), false)
@@ -177,6 +180,13 @@ func localAddresses(port uint16) ([]syscall.Sockaddr, error) {
 func bindAll(kind int, addresses []syscall.Sockaddr, reuse bool) (bool, error) {
 	for _, address := range addresses {
 		err := bindOnce(kind, address, reuse)
+		if reuse && errors.Is(err, syscall.EACCES) {
+			// UDP cannot be asked, so it stays in doubt.
+			if kind != syscall.SOCK_STREAM || !refused(address) {
+				return false, nil
+			}
+			continue
+		}
 		if errors.Is(err, syscall.EADDRINUSE) {
 			return false, nil
 		}
@@ -259,4 +269,32 @@ func mergeSockets(owned, visible []Socket) []Socket {
 		merged = append(merged, s)
 	}
 	return slices.Compact(Dedupe(merged))
+}
+
+// refused reports whether a TCP connection to address is actively rejected,
+// which means that nothing listens there.
+func refused(address syscall.Sockaddr) bool {
+	var (
+		ip   net.IP
+		zone string
+		port int
+	)
+	switch a := address.(type) {
+	case *syscall.SockaddrInet4:
+		ip, port = a.Addr[:], a.Port
+	case *syscall.SockaddrInet6:
+		ip, port = a.Addr[:], a.Port
+		if a.ZoneId != 0 {
+			zone = strconv.Itoa(int(a.ZoneId))
+		}
+	default:
+		return false
+	}
+	target := net.TCPAddr{IP: ip, Port: port, Zone: zone}
+	conn, err := net.DialTimeout("tcp", target.String(), time.Second)
+	if err == nil {
+		_ = conn.Close()
+		return false
+	}
+	return errors.Is(err, syscall.ECONNREFUSED)
 }
