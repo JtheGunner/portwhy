@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The overview and `--expanded` name the parent process of a shared port, not the one with the lowest PID.
 - `--kill` no longer signals a service manager (such as `systemd --user`) that shares a socket with its service, and no longer stops that service when the manager would keep the port busy.
 - Shell completion no longer suggests flags after `--`.
+- macOS: a process that sets its own title is shown by its program name, for example `php-fpm` instead of `php-fpm.conf)`.
 
 ## [0.3.2] - 2026-12-16
 
