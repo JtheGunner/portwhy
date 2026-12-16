@@ -32,7 +32,12 @@ jobs:
       - name: Test
         run: go test ./...
       - name: End-to-end tests
-        run: go test -count=1 -tags e2e ./e2e
+        # The Ubuntu runner is disposable and has Docker and systemd, so their
+        # tests must run there instead of being skipped.
+        env:
+          PORTWHY_E2E_REQUIRE_DOCKER: ${{ matrix.os == 'ubuntu-latest' && '1' || '' }}
+          PORTWHY_E2E_SYSTEMD: ${{ matrix.os == 'ubuntu-latest' && '1' || '' }}
+        run: go test -count=1 -v -tags e2e ./e2e
 
   lint:
     runs-on: ubuntu-latest

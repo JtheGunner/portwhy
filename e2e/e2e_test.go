@@ -25,6 +25,9 @@ import (
 
 const listenEnv = "PORTWHY_E2E_LISTEN"
 
+// hostEnv overrides the loopback address the listener helper binds.
+const hostEnv = "PORTWHY_E2E_HOST"
+
 // udpEnv makes the test binary hold the given port over UDP.
 const udpEnv = "PORTWHY_E2E_UDP"
 
@@ -33,6 +36,10 @@ var binary string
 // TestMain doubles as the listener helper: when listenEnv is set, the test
 // binary acts as a TCP listener instead of running tests.
 func TestMain(m *testing.M) {
+	if port := os.Getenv(unitEnv); port != "" {
+		runUnit(port)
+		return
+	}
 	if port := os.Getenv(udpEnv); port != "" {
 		runUDPHolder(port)
 		return
@@ -65,7 +72,11 @@ func runTests(m *testing.M) int {
 // runListener listens on the given loopback port (0: chosen by the OS), prints
 // the port and blocks until it is killed.
 func runListener(port string) {
-	l, err := net.Listen("tcp", "127.0.0.1:"+port)
+	host := os.Getenv(hostEnv)
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	l, err := net.Listen("tcp", net.JoinHostPort(host, port))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
