@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	// commandTimeout bounds every external query (lsof, netstat, ps, launchctl).
+	// commandTimeout bounds every external query (lsof, ps, launchctl).
 	commandTimeout = 10 * time.Second
 	// stopTimeout leaves room for "launchctl bootout" and "brew services
 	// stop", which wait until the service has ended.
