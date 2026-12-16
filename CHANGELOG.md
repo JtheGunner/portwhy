@@ -5,12 +5,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Development servers are named with their framework (Vite, Next.js, Django, Rails, `artisan serve`, `http.server`), project folder and Git branch. JSON output gains the `details` entries `Framework`, `Project` and `Branch`. The JSON `title` stays the process name.
+- The detail view shows the start time next to the uptime.
+
 ### Changed
+- For a Docker container, the facts about the local process that holds the port are labelled `Host process`, `Host command`, `Host user`, `Host directory` and `Host started by`.
+- macOS: process details are collected once per run instead of per socket, so the overview of a busy machine takes well under a second instead of many seconds.
+- `--dry-run` without `--kill` is an error.
 - `--kill` asks once when one process, container or service holds several of the ports, names them in the prompt and reports each port on its own.
 
 ### Fixed
+- Docker, systemd and launchd explanations show the command line, user, working directory and parent chain, not only those of plain processes.
 - `--kill` no longer reports a failure when several processes hold a port and stopping all of them frees it.
+- Linux: every process that holds a socket is reported, not only the first one found, so an nginx master is no longer hidden behind one of its workers.
+- When a master and its workers share a port, `--kill` stops the master first, and the detail view names it and shows its stop command.
+- `--kill` no longer exits with code `3` when a single stop failed but the port ends up free.
+- The overview and `--expanded` name the parent process of a shared port, not the one with the lowest PID.
+- `--kill` no longer signals a service manager (such as `systemd --user`) that shares a socket with its service, and no longer stops that service when the manager would keep the port busy.
 - Shell completion no longer suggests flags after `--`.
+- macOS: a process that sets its own title is shown by its program name, for example `php-fpm` instead of `php-fpm.conf)`.
+- With `--kill --force`, the explanation and the JSON `terminate.command` show the `kill -KILL` command that is run.
+- A failed `--kill` names the port only once in its status line.
 
 ## [0.3.2] - 2026-12-16
 

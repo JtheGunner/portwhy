@@ -29,7 +29,10 @@ func (s *sharedCause) Sockets(context.Context) ([]socket.Socket, error) {
 // runSharedCause runs a kill on both ports of one process. A non-empty input is
 // typed at a terminal.
 func runSharedCause(c *sharedCause, ft *fakeTerminator, flags Flags, input string) (code int, stderr string) {
-	ft.onTerm = func() { c.stopped = true }
+	// A stop that fails frees nothing.
+	if ft.err == nil {
+		ft.onTerm = func() { c.stopped = true }
+	}
 	d, out := killDeps(ft, c)
 	if input != "" {
 		d.StdinIsTTY, d.StderrIsTTY = true, true
@@ -88,9 +91,9 @@ func TestRun_KillSharedCauseJudgesEveryPortOnItsOwn(t *testing.T) {
 
 		code, stderr := runSharedCause(&sharedCause{kept: kept}, ft, Flags{Kill: true, Yes: true}, "")
 
-		busy, free := "Port 3000: port 3000: port is still busy", "Port 3001 is free."
+		busy, free := "Port 3000: port is still busy", "Port 3001 is free."
 		if kept == 3001 {
-			busy, free = "Port 3001: port 3001: port is still busy", "Port 3000 is free."
+			busy, free = "Port 3001: port is still busy", "Port 3000 is free."
 		}
 		if code != 3 || ft.calls != 1 || !strings.Contains(stderr, busy) || !strings.Contains(stderr, free) {
 			t.Errorf("kept %d: exit = %d, calls = %d, want 3, 1, %q and %q\nstderr: %s",

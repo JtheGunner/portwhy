@@ -107,6 +107,11 @@ func toJSONFinding(f report.Finding) jsonFinding {
 		Hints:    nonNil(f.Explanation.Hints),
 		Advice:   make([]jsonAdvice, 0, len(f.Advice)),
 	}
+	// A title that names the cause is for the text views; "title" keeps the
+	// process name, so scripts that match on it keep working.
+	if f.Explanation.TitleNamesCause && f.Process != nil {
+		out.Title = f.Process.Name
+	}
 	for _, d := range f.Explanation.Details {
 		out.Details = append(out.Details, jsonDetail{Key: d.Key, Value: d.Value})
 	}

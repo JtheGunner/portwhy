@@ -1,0 +1,6 @@
+     Service / process  Ports  Proto  Bind       Owner
+────────────────────────────────────────────────────────────────
+     Vite "shop"        5173   tcp    127.0.0.1  node (PID 4711)
+────────────────────────────────────────────────────────────────
+  1 busy port · 1 service
+  ℹ  Details: portwhy 5173    Airy view: --expanded
