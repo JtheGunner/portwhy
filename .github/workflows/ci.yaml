@@ -11,8 +11,9 @@ permissions:
 jobs:
   test:
     name: test (${{ matrix.os }})
-    # macOS runs on the self-hosted runner. Fork and Dependabot pull requests stay
-    # GitHub-hosted, so their code never reaches that machine.
+    # macOS runs on the self-hosted runner; this workflow keeps fork and Dependabot
+    # pull requests GitHub-hosted. A fork can edit it, so the repository must keep
+    # requiring approval for outside contributors' workflows.
     runs-on: ${{ matrix.os == 'macos-latest' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","macOS","ARM64"]') || matrix.os }}
     strategy:
       fail-fast: false
@@ -31,7 +32,7 @@ jobs:
       - name: Test
         run: go test ./...
       - name: End-to-end tests
-        run: go test -tags e2e ./e2e
+        run: go test -count=1 -tags e2e ./e2e
 
   lint:
     runs-on: ubuntu-latest
