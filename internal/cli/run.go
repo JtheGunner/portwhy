@@ -14,6 +14,7 @@ import (
 	"github.com/JtheGunner/portwhy/internal/render"
 	"github.com/JtheGunner/portwhy/internal/report"
 	"github.com/JtheGunner/portwhy/internal/socket"
+	"github.com/JtheGunner/portwhy/internal/textutil"
 )
 
 // Exit codes. When several apply, the highest precedence wins:
@@ -185,10 +186,14 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 
 	for _, r := range reports {
 		// With several holders the port stays busy until the last one is
-		// stopped, so "still busy" is judged only after all of them.
+		// stopped, and a failed stop does not matter once the port is free, so
+		// failures are judged only after all of them.
+		var failures []string
 		var stillBusy error
 		freed := false
-		for i, f := range r.Findings {
+		// A master comes before its workers: stopping it usually ends them,
+		// while a stopped worker may be started again.
+		for i, f := range report.ParentsFirst(r.Findings) {
 			if i > 0 && !flags.DryRun && portIsFree(ctx, check, r.Port) {
 				// An earlier stop already freed the port; the remaining findings
 				// belong to processes that are gone.
@@ -203,8 +208,7 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 					_, _ = fmt.Fprintln(d.Stderr, render.KillLine(render.KillFailed, r.Port, hint, ropts))
 					continue
 				}
-				line(render.KillFailed, r.Port, hint)
-				failed = true
+				failures = append(failures, hint)
 				continue
 			}
 			t := f.Explanation.Terminator
@@ -227,28 +231,37 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 				}
 			case errors.Is(err, kill.ErrDeclined):
 				line(render.KillDeclined, r.Port, "")
-			case errors.Is(err, kill.ErrStillBusy) && len(r.Findings) > 1:
+			case errors.Is(err, kill.ErrStillBusy):
 				stillBusy = err
 			default:
-				line(render.KillFailed, r.Port, err.Error())
-				failed = true
+				failures = append(failures, err.Error())
 			}
 		}
 		// The port is checked even after a successful stop, because something
 		// may have taken it again since.
-		if stillBusy == nil {
+		if stillBusy == nil && len(failures) == 0 {
 			continue
 		}
 		free := portIsFree(ctx, check, r.Port)
 		switch {
 		case ctx.Err() != nil:
 			return failed, true
-		case free && freed:
-			// Already reported as free.
 		case free:
-			line(render.KillStopped, r.Port, "")
+			// The port counts as a whole: it is free, so nothing failed. The
+			// errors are still shown.
+			for _, failure := range failures {
+				_, _ = fmt.Fprintf(d.Stderr, "portwhy: :%d is free, although one stop failed: %s\n", r.Port, textutil.Clean(failure))
+			}
+			if !freed {
+				line(render.KillStopped, r.Port, "")
+			}
 		default:
-			line(render.KillFailed, r.Port, stillBusy.Error())
+			if stillBusy != nil {
+				failures = append(failures, stillBusy.Error())
+			}
+			for _, failure := range failures {
+				line(render.KillFailed, r.Port, failure)
+			}
 			failed = true
 		}
 	}

@@ -2,6 +2,7 @@ package render
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -338,4 +339,32 @@ func TestText_HiddenOwnerHintOnceInHeadlineAdviceNoteRemains(t *testing.T) {
 		t.Fatal(err)
 	}
 	golden(t, "text_owner_not_visible.golden", []byte(buf.String()))
+}
+
+// A master and its workers on one socket: the block names the master and
+// offers to stop it, whatever the PID order.
+func TestDetail_StopTargetsTheTopHolder(t *testing.T) {
+	finding := func(pid, ppid int) report.Finding {
+		return report.Finding{
+			Socket:  socket.Socket{Port: 80, Protocol: socket.TCP, Addr: netip.MustParseAddr("127.0.0.1"), State: socket.Listen, PID: pid},
+			Process: &proc.Process{PID: pid, PPID: ppid, Name: "nginx", Ancestors: []proc.Ancestor{{PID: ppid}}},
+			Explanation: detect.Explanation{
+				Source: detect.SourceProcess, Title: "nginx",
+				Terminator: fakeTerminator(fmt.Sprintf("kill -TERM %d (nginx)", pid)),
+			},
+		}
+	}
+	var b strings.Builder
+
+	writeDetail(&b, report.PortReport{Port: 80, Findings: []report.Finding{finding(100, 500), finding(500, 1)}}, Options{})
+
+	got := b.String()
+	for _, want := range []string{"nginx (PID 500)", "+1 more", "kill -TERM 500"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("block lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "kill -TERM 100") {
+		t.Errorf("block offers to stop a worker:\n%s", got)
+	}
 }

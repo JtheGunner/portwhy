@@ -240,3 +240,32 @@ func TestCollector_CanceledContext(t *testing.T) {
 		t.Error("Sockets() error = nil, want context error")
 	}
 }
+
+// A master and its workers share one listening socket. /proc is read in
+// lexical order ("100" before "99"), and every holder must be reported.
+func TestCollector_ReportsEveryHolderOfASocket(t *testing.T) {
+	root := writeProcTree(t, "tcp", "udp")
+	// PID 99 holds the socket of port 3000 twice, as after a dup, and alone
+	// holds the one of port 80.
+	for _, fd := range []struct {
+		pid, fd int
+		inode   uint64
+	}{{100, 6, 12345}, {99, 6, 12345}, {99, 7, 12345}, {99, 8, 23456}} {
+		addSocketFD(t, root, fd.pid, fd.fd, fd.inode)
+	}
+
+	got, err := newProcCollector(root).Sockets(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var pids []int
+	for _, s := range got {
+		if s.Port == 3000 && s.State == Listen {
+			pids = append(pids, s.PID)
+		}
+	}
+	if want := []int{99, 100}; !slices.Equal(pids, want) {
+		t.Errorf("holders of port 3000 = %v, want %v", pids, want)
+	}
+}

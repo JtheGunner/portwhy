@@ -107,6 +107,8 @@ func writeBlock(b *strings.Builder, findings []report.Finding, opts Options) {
 	limit := textLimit(opts)
 	findings = slices.Clone(findings)
 	slices.SortStableFunc(findings, func(x, y report.Finding) int { return cmp.Compare(pidOf(x), pidOf(y)) })
+	// The block is named after the master, not after its lowest PID.
+	findings = report.ParentsFirst(findings)
 	primary := findings[0]
 
 	title := fmt.Sprintf(":%d %s %s", primary.Socket.Port, g.Dot, headline(primary))
@@ -238,7 +240,7 @@ func headline(f report.Finding) string {
 	}
 }
 
-// blockFacts builds the label rows of a block from its findings (lowest PID
+// blockFacts builds the label rows of a block from its findings (top holder
 // first): the owner, then the detector details in a fixed order.
 func blockFacts(findings []report.Finding) []fact {
 	primary := findings[0]
@@ -275,11 +277,12 @@ func rankOf(label string) int {
 	return 4
 }
 
-// stopCommands lists each distinct way to stop the block once.
+// stopCommands lists each distinct way to stop the block once. A holder started
+// by another holder of the block is left out: stopping that one comes first.
 func stopCommands(findings []report.Finding) []string {
 	var stops []string
 	for _, f := range findings {
-		if t := f.Explanation.Terminator; t != nil {
+		if t := f.Explanation.Terminator; t != nil && !report.StartedByHolder(f, findings) {
 			if s := textutil.Clean(t.Describe()); !slices.Contains(stops, s) {
 				stops = append(stops, s)
 			}
