@@ -80,9 +80,8 @@ func (d *Detector) Detect(ctx context.Context, _ socket.Socket, p *proc.Process)
 		e.Terminator = newTerminator(d.stop, label, "launchctl", "bootout", domain+"/"+label)
 	}
 	e.Details = append(e.Details, detect.Detail{Key: "Process", Value: fmt.Sprintf("%s (PID %d)", textutil.Clean(p.Name), p.PID)})
-	if !p.Started.IsZero() {
-		e.Details = append(e.Details, detect.Detail{Key: "Uptime", Value: detect.FormatUptime(d.now().Sub(p.Started))})
-	}
+	e.Details = append(e.Details, detect.UptimeDetails(p.Started, d.now())...)
+	e.Details = append(e.Details, detect.OwnerDetails(*p)...)
 	return e, true
 }
 

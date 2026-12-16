@@ -1,0 +1,14 @@
+──────────────────────────── :5173 · Vite "shop" ─────────────────────────────
+
+  ℹ  tcp 127.0.0.1
+
+     Process    node (PID 4711)
+     User       dev
+     Framework  Vite
+     Project    /srv/shop
+     Branch     feat/cart
+     Command    node node_modules/.bin/vite
+     Directory  /srv/shop
+
+  →  Stop       kill 4711
+

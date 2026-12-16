@@ -26,7 +26,7 @@ One command that explains who holds a port and stops it the right way.
 When a server fails with `address already in use`, you normally combine `lsof` or `ss`, `docker ps`, `systemctl` and `ps` to find out who is responsible. `portwhy` answers it in one step: it follows the chain from the port to the process, its parents, and the container or service behind it — then offers to stop the cause, never silently.
 
 ```text
- port ──▶ process ──▶ parents ──▶ Docker │ systemd │ launchd │ plain process
+ port ──▶ process ──▶ parents ──▶ Docker │ systemd │ launchd │ dev server │ plain process
                                               │
                           explanation + advice ──▶ [--kill] stop it, then verify the port is free
 ```
@@ -106,11 +106,15 @@ $ portwhy 9000 3000
 
   ℹ  tcp 0.0.0.0
 
-     Process  php-fpm (PID 3884) +2 more
-     Uptime   3d 0h
-     Label    homebrew.mxcl.php@8.4
+     Process     php-fpm (PID 3884) +2 more
+     User        jeffry
+     Uptime      3d 0h (since 2026-11-09 08:30)
+     Started by  php-fpm ← launchd
+     Label       homebrew.mxcl.php@8.4
+     Command     /opt/homebrew/opt/php/sbin/php-fpm --nodaemonize
+     Directory   /opt/homebrew/var
 
-  →  Stop     brew services stop php@8.4
+  →  Stop        brew services stop php@8.4
 
   ⚠  Reachable from the network (bound to all interfaces).
 
@@ -119,7 +123,9 @@ $ portwhy 9000 3000
   ✓  free
 ```
 
-Several processes of one service on the same port (a master and its workers) share one block. On a terminal, lines fit the terminal width, capped at 100 columns, and a long command wraps over at most three lines. Piped output uses 78 columns and is never shortened. Use `--wide` to use the full terminal width and keep long values intact. Terminals without Unicode support (`TERM=dumb` or a non-UTF-8 locale) get plain ASCII symbols and lines.
+Whatever the source, the block shows the command line, user, working directory and parent chain (`Started by`) of the process, as far as they are readable, and the uptime with the start time in local time. For a Docker container, `Uptime` belongs to the container. The labels starting with `Host` (`Host process`, `Host command` and so on) describe the local process that holds the port and forwards it, for example `docker-proxy` or a VM helper, not a process inside the container.
+
+Several processes of one service on the same port (a master and its workers) share one block. It is named after the parent process, and its stop command targets that one. A child with another name gets its own block below, without a stop command. When a service manager such as `systemd` holds the socket too (socket activation), `portwhy` does not signal it and says so instead. On a terminal, lines fit the terminal width, capped at 100 columns, and a long command wraps over at most three lines. Piped output uses 78 columns and is never shortened. Use `--wide` to use the full terminal width and keep long values intact. Terminals without Unicode support (`TERM=dumb` or a non-UTF-8 locale) get plain ASCII symbols and lines.
 
 With `--kill`, every port gets a status line (`✓` stopped, `ℹ` left untouched, `⚠` failed) on stderr, followed by a `Result` box.
 
@@ -128,7 +134,7 @@ With `--kill`, every port gets a status line (`✓` stopped, `ℹ` left untouche
 
 ### 📄 Plain output
 
-`--plain` prints one line per listening socket, without grouping, colour or shortening, for `grep`, `awk` and `cut`. Columns are separated by a tab, in this fixed order:
+`--plain` prints one line per listening socket and process holding it, without grouping, colour or shortening, for `grep`, `awk` and `cut`. Columns are separated by a tab, in this fixed order:
 
 | # | Column | Example |
 | :-: | --- | --- |
@@ -144,6 +150,25 @@ Lines are ordered by port, protocol, address and PID. A socket with a hidden own
 ```bash
 portwhy --plain | awk -F'\t' '$5 == "docker" { print $1 }'
 ```
+
+---
+
+## 🧭 Development servers
+
+A plain process that is a known development server is named after its framework and project, for example `Vite "shop"`. The detailed view also shows the project folder and the Git branch. It is stopped with a signal like any other process, and its source stays `process`.
+
+| | Framework | Recognised command |
+| :-: | --- | --- |
+| ⚡ | Vite | the `vite` script or binary |
+| ▲ | Next.js | `next dev`, `next start`, `next-server` |
+| 🎸 | Django | `manage.py runserver`, `django-admin runserver` |
+| 💎 | Rails | `rails server`, `rails s`, and `puma` in a Rails application folder |
+| 🐘 | Laravel | `artisan serve` and the PHP server it starts |
+| 🐍 | http.server | `python -m http.server` |
+
+The project folder is the nearest folder at or above the working directory that holds a Git repository (the home folder does not count), otherwise the working directory itself. The branch is read from the repository files; a detached HEAD shows the short commit hash. portwhy never runs `git` or anything from the project.
+
+Anything else stays a plain process, including on macOS a script whose path contains spaces. A project folder or branch that cannot be read is left out.
 
 ---
 
@@ -189,6 +214,7 @@ With port arguments (single ports or ranges), `0` and `1` follow the real occupa
 > Stopping is always an explicit, confirmed action. The prompt appears only when stdin and stderr are terminals.
 
 - Each source is stopped the way it expects: `docker stop`, `systemctl stop`, `launchctl bootout`, `brew services stop`, or a signal for a plain process.
+- When several processes hold a port, `--kill` stops a parent before the processes it started and skips the rest once the port is free. The result counts for the port as a whole: if it ends up free, a single failed stop is shown but is not a failure.
 - portwhy never stops PID 1 or itself, re-checks the process start time before signalling (PID reuse), and verifies afterwards that the port is free.
 - A process owned by another user is reported with a `sudo` hint. portwhy never escalates silently.
 - A port held by a process that portwhy cannot see is never reported as free.
@@ -231,7 +257,7 @@ go build ./...
 go vet ./...
 golangci-lint run
 go test ./...
-go test -tags e2e ./e2e   # end-to-end tests against real local listeners
+go test -tags e2e ./e2e   # end-to-end tests against real listeners and, if Docker runs, containers
 go run ./cmd/portwhy --version
 ```
 

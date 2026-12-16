@@ -42,18 +42,7 @@ func (g generic) Detect(_ context.Context, _ socket.Socket, p *proc.Process) (*E
 	}
 
 	e.Title = p.Name
-	add := func(key, value string) {
-		if value != "" {
-			e.Details = append(e.Details, Detail{Key: key, Value: value})
-		}
-	}
-	add("Command", strings.Join(p.Cmdline, " "))
-	add("User", p.User)
-	if !p.Started.IsZero() {
-		add("Uptime", FormatUptime(g.now().Sub(p.Started)))
-	}
-	add("Cwd", p.Cwd)
-	add("Started by", ancestorChain(*p))
+	e.Details = append(OwnerDetails(*p), UptimeDetails(p.Started, g.now())...)
 	if g.reader != nil {
 		e.Terminator = kill.NewProcessTerminator(*p, g.reader, g.self, kill.OSSignaler{})
 	}

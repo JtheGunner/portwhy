@@ -12,11 +12,11 @@
           "process": {
             "pid": 812,
             "ppid": 1,
-            "name": "postgres",
+            "name": "docker-proxy",
             "cmdline": [
-              "postgres",
-              "-D",
-              "/data"
+              "docker-proxy",
+              "-host-port",
+              "5432"
             ],
             "user": "root",
             "started": "2026-11-09T08:30:00Z",
@@ -35,8 +35,28 @@
               "value": "5432→5432"
             },
             {
-              "key": "up",
-              "value": "3 days"
+              "key": "Uptime",
+              "value": "3d 0h"
+            },
+            {
+              "key": "Since",
+              "value": "2026-11-09 08:30"
+            },
+            {
+              "key": "Host command",
+              "value": "docker-proxy -host-port 5432"
+            },
+            {
+              "key": "Host user",
+              "value": "root"
+            },
+            {
+              "key": "Host cwd",
+              "value": "/"
+            },
+            {
+              "key": "Host started by",
+              "value": "docker-proxy ← systemd"
             }
           ],
           "hints": [

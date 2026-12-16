@@ -89,6 +89,7 @@ func TestGeneric_AlwaysMatchesAndListsAncestors(t *testing.T) {
 		"Command":    "node server.js --port 3000",
 		"User":       "jeffry",
 		"Uptime":     "2h 5m",
+		"Since":      p.Started.Local().Format("2006-01-02 15:04"),
 		"Cwd":        "/home/jeffry/app",
 		"Started by": "node ← npm ← zsh",
 	}
@@ -192,5 +193,29 @@ func TestAncestorChain_DropsAdjacentDuplicates(t *testing.T) {
 				t.Errorf("ancestorChain = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestOwnerDetails_CleansExternalStrings(t *testing.T) {
+	p := proc.Process{
+		Name: "evil\x1b[2J", Cmdline: []string{"evil\r\n"}, User: "u\x07", Cwd: "/tmp/\x1b",
+		Ancestors: []proc.Ancestor{{PID: 1, Name: "init\x1b"}},
+	}
+
+	got := OwnerDetails(p)
+
+	if len(got) != 4 {
+		t.Fatalf("OwnerDetails = %v, want four facts", got)
+	}
+	for _, d := range got {
+		if strings.ContainsAny(d.Value, "\x1b\x07\r\n") {
+			t.Errorf("%s %q still contains a control character", d.Key, d.Value)
+		}
+	}
+}
+
+func TestUptimeDetails_UnknownStartIsOmitted(t *testing.T) {
+	if got := UptimeDetails(time.Time{}, time.Now()); got != nil {
+		t.Errorf("UptimeDetails = %v, want none", got)
 	}
 }
