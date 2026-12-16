@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,11 +25,18 @@ import (
 
 const listenEnv = "PORTWHY_E2E_LISTEN"
 
+// udpEnv makes the test binary hold the given port over UDP.
+const udpEnv = "PORTWHY_E2E_UDP"
+
 var binary string
 
 // TestMain doubles as the listener helper: when listenEnv is set, the test
 // binary acts as a TCP listener instead of running tests.
 func TestMain(m *testing.M) {
+	if port := os.Getenv(udpEnv); port != "" {
+		runUDPHolder(port)
+		return
+	}
 	if port := os.Getenv(listenEnv); port != "" {
 		runListener(port)
 		return
@@ -70,6 +78,46 @@ func runListener(port string) {
 		}
 		_ = c.Close()
 	}
+}
+
+func runUDPHolder(port string) {
+	c, err := net.ListenPacket("udp", "127.0.0.1:"+port)
+	if err != nil {
+		os.Exit(2)
+	}
+	fmt.Println(port)
+	buf := make([]byte, 1)
+	for {
+		if _, _, err := c.ReadFrom(buf); err != nil {
+			os.Exit(2)
+		}
+	}
+}
+
+// startUDPHolder re-executes the test binary as a UDP holder of port; ok is
+// false if the port is already taken over UDP.
+func startUDPHolder(t *testing.T, port int) (pid int, ok bool) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), udpEnv+"="+strconv.Itoa(port))
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	reaped := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(reaped)
+	}()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		<-reaped
+	})
+	_, err = bufio.NewReader(out).ReadString('\n')
+	return cmd.Process.Pid, err == nil
 }
 
 // startListener re-executes the test binary as a TCP listener and returns its
@@ -189,10 +237,126 @@ func TestE2E_ExplainsRealListener(t *testing.T) {
 	}
 }
 
+// udpUnused reports whether no socket at all, visible or not, holds port over
+// UDP. A bind on a wildcard address conflicts with every other one, but only
+// within its address family, so both are tried.
+func udpUnused(port int) bool {
+	for network, host := range map[string]string{"udp4": "0.0.0.0", "udp6": "::"} {
+		c, err := net.ListenPacket(network, net.JoinHostPort(host, strconv.Itoa(port)))
+		if err != nil {
+			return false
+		}
+		_ = c.Close()
+	}
+	return true
+}
+
+func TestE2E_UDPUnusedSeesEveryAddressFamily(t *testing.T) {
+	for network, address := range map[string]string{"udp4": "0.0.0.0:0", "udp6": "[::]:0"} {
+		c, err := net.ListenPacket(network, address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := c.LocalAddr().(*net.UDPAddr).Port
+
+		if udpUnused(port) {
+			t.Errorf("%s: port %d counts as unused while it is held", network, port)
+		}
+		_ = c.Close()
+	}
+}
+
+// logHolders records what holds port, so that a failed kill can be explained.
+func logHolders(t *testing.T, port int) {
+	t.Helper()
+	stdout, stderr, code := portwhy(t, strconv.Itoa(port), "--json")
+	lsof, err := exec.Command("lsof", "-nP", "-i", ":"+strconv.Itoa(port)).CombinedOutput()
+	t.Logf("port %d, udp unused: %v\nportwhy (exit %d): %s%s\nlsof (%v): %s",
+		port, udpUnused(port), code, stdout, stderr, err, lsof)
+}
+
+// startSoleListener is startListener for the tests that stop whatever holds the
+// port. The system can hand out a number that another program uses, for example
+// over UDP, and --kill --yes would stop that program too.
+func startSoleListener(t *testing.T) (port int, pid int) {
+	t.Helper()
+	for range 5 {
+		port, pid = startListener(t)
+		if udpUnused(port) && stopsOnly(t, port, pid) {
+			return port, pid
+		}
+	}
+	t.Fatal("no port that only the test listener holds")
+	return 0, 0
+}
+
+// stopsOnly reports whether a kill on port would signal pid and nothing else.
+func stopsOnly(t *testing.T, port int, pids ...int) bool {
+	t.Helper()
+	stdout, stderr, _ := portwhy(t, strconv.Itoa(port), "--json")
+	var result struct {
+		Ports []struct {
+			Findings []struct {
+				Terminate struct {
+					Command string `json:"command"`
+				} `json:"terminate"`
+			} `json:"findings"`
+		} `json:"ports"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+		t.Fatalf("parse JSON: %v\nstderr: %s", err, stderr)
+	}
+	found := 0
+	for _, p := range result.Ports {
+		for _, f := range p.Findings {
+			own := slices.ContainsFunc(pids, func(pid int) bool {
+				return strings.HasPrefix(f.Terminate.Command, fmt.Sprintf("kill -TERM %d ", pid))
+			})
+			if !own {
+				return false
+			}
+			found++
+		}
+	}
+	return found == len(pids)
+}
+
+// A second holder of the same port number, here over UDP, keeps the port busy
+// until it is stopped as well; that is not a failure.
+func TestE2E_KillPortHeldByTwoProcesses(t *testing.T) {
+	for range 5 {
+		port, tcpPID := startListener(t)
+		if !udpUnused(port) {
+			continue
+		}
+		udpPID, ok := startUDPHolder(t, port)
+		if !ok || !stopsOnly(t, port, tcpPID, udpPID) {
+			continue
+		}
+
+		stdout, stderr, code := portwhy(t, strconv.Itoa(port), "-k", "-y")
+		if code != 0 {
+			t.Logf("stdout: %s", stdout)
+			logHolders(t, port)
+		}
+
+		if code != 0 || strings.Contains(stderr, "still busy") {
+			t.Errorf("exit code = %d, want 0 and no failure\nstderr: %s", code, stderr)
+		}
+		if alive(tcpPID) || alive(udpPID) {
+			t.Errorf("a holder survived: tcp %v, udp %v", alive(tcpPID), alive(udpPID))
+		}
+		return
+	}
+	t.Fatal("no port that only the two test processes hold")
+}
+
 func TestE2E_KillRealListener(t *testing.T) {
-	port, _ := startListener(t)
-	_, stderr, code := portwhy(t, strconv.Itoa(port), "-k", "-y")
+	port, _ := startSoleListener(t)
+	stdout, stderr, code := portwhy(t, strconv.Itoa(port), "-k", "-y")
 	if code != 0 {
+		t.Logf("stdout: %s", stdout)
+		logHolders(t, port)
 		t.Fatalf("exit code = %d, want 0\nstderr: %s", code, stderr)
 	}
 	deadline := time.Now().Add(5 * time.Second)

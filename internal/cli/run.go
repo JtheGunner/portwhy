@@ -184,10 +184,14 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 	}()
 
 	for _, r := range reports {
+		// With several holders the port stays busy until the last one is
+		// stopped, so "still busy" is judged only after all of them.
+		var stillBusy error
+		freed := false
 		for i, f := range r.Findings {
 			if i > 0 && !flags.DryRun && portIsFree(ctx, check, r.Port) {
 				// An earlier stop already freed the port; the remaining findings
-				// belong to processes that are gone. The stop line was printed.
+				// belong to processes that are gone.
 				break
 			}
 			if ctx.Err() != nil {
@@ -219,13 +223,33 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 			case err == nil:
 				if !flags.DryRun {
 					line(render.KillStopped, r.Port, "")
+					freed = true
 				}
 			case errors.Is(err, kill.ErrDeclined):
 				line(render.KillDeclined, r.Port, "")
+			case errors.Is(err, kill.ErrStillBusy) && len(r.Findings) > 1:
+				stillBusy = err
 			default:
 				line(render.KillFailed, r.Port, err.Error())
 				failed = true
 			}
+		}
+		// The port is checked even after a successful stop, because something
+		// may have taken it again since.
+		if stillBusy == nil {
+			continue
+		}
+		free := portIsFree(ctx, check, r.Port)
+		switch {
+		case ctx.Err() != nil:
+			return failed, true
+		case free && freed:
+			// Already reported as free.
+		case free:
+			line(render.KillStopped, r.Port, "")
+		default:
+			line(render.KillFailed, r.Port, stillBusy.Error())
+			failed = true
 		}
 	}
 	return failed, false
