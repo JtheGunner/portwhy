@@ -118,6 +118,18 @@ func TestParsePS_NameWithSpaces(t *testing.T) {
 			"ps_one.txt", "/usr/local/bin/node", "node",
 			[]string{"/usr/local/bin/node", "/home/devuser/app/server.js", "--port", "3000"},
 		},
+		"bundle path with spaces": {
+			"ps_lmstudio.txt", "/Applications/LM Studio.app/Contents/MacOS/LM Studio", "LM Studio",
+			[]string{"/Applications/LM Studio.app/Contents/MacOS/LM Studio", "--port", "1234"},
+		},
+		"process title with a path": {
+			"ps_title.txt", "php-fpm: master process (/opt/homebrew/etc/php/8.4/php-fpm.conf)", "php-fpm",
+			[]string{"php-fpm: master process (/opt/homebrew/etc/php/8.4/php-fpm.conf)"},
+		},
+		"process title without comm": {
+			"ps_title.txt", "", "php-fpm",
+			[]string{"php-fpm:", "master", "process", "(/opt/homebrew/etc/php/8.4/php-fpm.conf)"},
+		},
 		"comm not a prefix falls back": {
 			"ps_one.txt", "/other/path", "node",
 			[]string{"/usr/local/bin/node", "/home/devuser/app/server.js", "--port", "3000"},
@@ -134,6 +146,26 @@ func TestParsePS_NameWithSpaces(t *testing.T) {
 			}
 			if !slices.Equal(p.Cmdline, tt.wantCmd) {
 				t.Errorf("Cmdline = %v, want %v", p.Cmdline, tt.wantCmd)
+			}
+		})
+	}
+}
+
+func TestProgramName(t *testing.T) {
+	tests := map[string]struct{ executable, want string }{
+		"path":                    {"/usr/local/bin/node", "node"},
+		"path with spaces":        {"/Applications/LM Studio.app/Contents/MacOS/LM Studio", "LM Studio"},
+		"path containing a colon": {"/Volumes/Work: 2026/bin/server", "server"},
+		"relative path":           {"./bin/server", "server"},
+		"title":                   {"php-fpm: pool www", "php-fpm"},
+		"title with a path":       {"nginx: master process /opt/homebrew/bin/nginx", "nginx"},
+		"title with a user":       {"sshd-session: devuser@ttys008", "sshd-session"},
+		"empty program":           {": idle", ": idle"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := programName(tt.executable); got != tt.want {
+				t.Errorf("programName(%q) = %q, want %q", tt.executable, got, tt.want)
 			}
 		})
 	}

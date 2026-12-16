@@ -141,7 +141,8 @@ func (r *psReader) readAncestors(ctx context.Context, ppid, self int) []Ancestor
 //
 // comm is the executable path from "ps -o comm=" (see parsePSComm). When the
 // command column starts with it, comm is kept as the first Cmdline element and
-// Name is its base name, so executables whose path contains spaces survive.
+// Name is derived from it (see programName), so executables whose path contains
+// spaces survive.
 // With comm empty or not a prefix of the command, the first whitespace token
 // is used instead, which cuts such paths off.
 //
@@ -187,7 +188,7 @@ func parsePS(out []byte, comm string) (Process, error) {
 		PPID:    ppid,
 		User:    fields[2],
 		Started: started,
-		Name:    filepath.Base(cmdline[0]),
+		Name:    programName(cmdline[0]),
 		Cmdline: cmdline,
 	}, nil
 }
@@ -213,8 +214,24 @@ func parsePSComm(out []byte) string {
 	return strings.TrimSpace(line)
 }
 
-// parsePSNames parses "ps -o pid=,comm=" output into the base name of each
-// executable by PID. Lines without both columns are skipped.
+// programName returns the name to show for executable, which is an executable
+// path or a title the process gave itself, such as
+// "php-fpm: master process (/etc/php-fpm.conf)". A title starts with the program
+// name and a colon; its status text may contain paths, so the base name of the
+// whole title would be a fragment of the status. A path keeps its base name:
+// it has a slash before any ": ".
+func programName(executable string) string {
+	program, _, _ := strings.Cut(executable, ": ")
+	// Without ps comm only the first word of a title is left ("php-fpm:").
+	program = strings.TrimSuffix(program, ":")
+	if program != "" && program != executable && !strings.Contains(program, "/") {
+		return program
+	}
+	return filepath.Base(executable)
+}
+
+// parsePSNames parses "ps -o pid=,comm=" output into the program name (see
+// programName) of each process by PID. Lines without both columns are skipped.
 func parsePSNames(out []byte) map[int]string {
 	names := make(map[int]string)
 	for line := range strings.SplitSeq(string(out), "\n") {
@@ -223,7 +240,7 @@ func parsePSNames(out []byte) map[int]string {
 		if comm = strings.TrimSpace(comm); !found || err != nil || comm == "" {
 			continue
 		}
-		names[pid] = filepath.Base(comm)
+		names[pid] = programName(comm)
 	}
 	return names
 }
