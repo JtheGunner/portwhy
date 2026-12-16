@@ -22,6 +22,9 @@ type Finding struct {
 	Process     *proc.Process
 	Explanation detect.Explanation
 	Advice      []advise.Advice
+	// Blocked says why nothing portwhy could run would free this socket: a
+	// service manager holds it. It is empty otherwise.
+	Blocked string
 }
 
 // PortReport is the result for one port. A port without findings is free;
@@ -103,6 +106,7 @@ func (s Service) Explain(ctx context.Context, ports []uint16) ([]PortReport, err
 				r.Findings = append(r.Findings, f)
 			}
 		}
+		guardManagers(r.Findings)
 		if len(r.Findings) == 0 && timeWait != nil {
 			r.TimeWaitOnly = true
 			r.Advice = advise.Advise(advise.Input{GOOS: goos, Socket: *timeWait, All: all})

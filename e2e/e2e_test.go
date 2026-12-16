@@ -33,6 +33,15 @@ var binary string
 // TestMain doubles as the listener helper: when listenEnv is set, the test
 // binary acts as a TCP listener instead of running tests.
 func TestMain(m *testing.M) {
+	// The worker inherits the master's environment, so it is checked first.
+	if os.Getenv(workerEnv) != "" {
+		runWorker()
+		return
+	}
+	if os.Getenv(masterEnv) != "" {
+		runMaster()
+		return
+	}
 	if port := os.Getenv(udpEnv); port != "" {
 		runUDPHolder(port)
 		return

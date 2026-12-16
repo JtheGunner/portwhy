@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -136,15 +137,16 @@ func parseProcEndpoint(s string, v6 bool) (netip.Addr, uint16, error) {
 	return addr, uint16(port), nil
 }
 
-// scanInodeOwners maps socket inodes to the PID that holds them open by
-// reading <root>/<pid>/fd/*. Processes whose fd directory cannot be read (other
+// scanInodeOwners maps socket inodes to every PID that holds them open, in
+// ascending order, by reading <root>/<pid>/fd/*. A master and its workers, for
+// example, share one listening socket. Processes whose fd directory cannot be read (other
 // users, exited meanwhile) are skipped silently; their sockets stay unmapped.
-func scanInodeOwners(ctx context.Context, root string) (map[uint64]int, error) {
+func scanInodeOwners(ctx context.Context, root string) (map[uint64][]int, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", root, err)
 	}
-	owners := make(map[uint64]int)
+	owners := make(map[uint64][]int)
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
 		if err != nil || pid <= 0 {
@@ -164,8 +166,9 @@ func scanInodeOwners(ctx context.Context, root string) (map[uint64]int, error) {
 				continue
 			}
 			if inode, ok := parseSocketLink(target); ok {
-				if _, seen := owners[inode]; !seen {
-					owners[inode] = pid
+				// One process can hold a socket through several descriptors.
+				if !slices.Contains(owners[inode], pid) {
+					owners[inode] = append(owners[inode], pid)
 				}
 			}
 		}
@@ -211,8 +214,9 @@ var procTables = []procTable{
 	{"udp6", UDP, true, true},
 }
 
-// Sockets implements Collector. Sockets whose owner cannot be determined are
-// returned with PID 0 rather than dropped.
+// Sockets implements Collector. A socket held by several processes is returned
+// once per holder; one whose owner cannot be determined is returned with PID 0
+// rather than dropped.
 func (c *procCollector) Sockets(ctx context.Context) ([]Socket, error) {
 	type tableRows struct {
 		proto Protocol
@@ -238,16 +242,22 @@ func (c *procCollector) Sockets(ctx context.Context) ([]Socket, error) {
 	var out []Socket
 	for _, t := range tables {
 		for _, row := range t.rows {
-			out = append(out, Socket{
-				Port:     row.Port,
-				Protocol: t.proto,
-				Addr:     row.Addr,
-				State:    row.State,
-				PID:      owners[row.Inode],
-			})
+			pids := owners[row.Inode]
+			if len(pids) == 0 {
+				pids = []int{0}
+			}
+			for _, pid := range pids {
+				out = append(out, Socket{
+					Port:     row.Port,
+					Protocol: t.proto,
+					Addr:     row.Addr,
+					State:    row.State,
+					PID:      pid,
+				})
+			}
 		}
 	}
-	return Dedupe(out), nil
+	return slices.Compact(Dedupe(out)), nil
 }
 
 func (c *procCollector) readTable(table procTable) ([]rawSocket, error) {
