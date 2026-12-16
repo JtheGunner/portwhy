@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
+	"os"
 	"os/exec"
 	"slices"
 	"syscall"
@@ -54,39 +56,43 @@ func (c darwinCollector) Sockets(ctx context.Context) ([]Socket, error) {
 	return mergeSockets(owned, visible), nil
 }
 
-// snapshot reads both sources. complete is false if the kernel list holds no
-// socket at all or misses a TCP listener that lsof reports.
+// snapshot reads both sources. complete is false unless the kernel lists hold a
+// socket of another user, which a restricted view never does (system services
+// always have some), and every listener that lsof reports.
 func (c darwinCollector) snapshot(ctx context.Context) (owned, visible []Socket, complete bool, err error) {
 	owned, err = c.lsofSockets(ctx)
 	if err != nil {
 		return nil, nil, false, err
 	}
-	var total int
 	for _, protocol := range []Protocol{TCP, UDP} {
 		data, err := c.sysctl("net.inet." + string(protocol) + ".pcblist_n")
 		if err != nil {
 			return nil, nil, false, fmt.Errorf("read %s socket list: %w", protocol, err)
 		}
-		parsed, records, err := parsePcblist(data, protocol)
+		parsed, otherUser, err := parsePcblist(data, protocol, uint32(os.Getuid()))
 		if err != nil {
 			return nil, nil, false, fmt.Errorf("parse %s socket list: %w", protocol, err)
 		}
 		visible = append(visible, parsed...)
-		total += records
+		complete = complete || otherUser
 	}
 
-	listening := make(map[uint16]bool)
+	type key struct {
+		protocol Protocol
+		port     uint16
+	}
+	listening := make(map[key]bool)
 	for _, s := range visible {
-		if s.Protocol == TCP && s.State == Listen {
-			listening[s.Port] = true
+		if s.State == Listen {
+			listening[key{s.Protocol, s.Port}] = true
 		}
 	}
 	for _, s := range owned {
-		if s.Protocol == TCP && !listening[s.Port] {
+		if !listening[key{s.Protocol, s.Port}] {
 			return owned, visible, false, nil
 		}
 	}
-	return owned, visible, total > 0, nil
+	return owned, visible, complete, nil
 }
 
 // readSysctl retries while the list grows between the size query and the read.
@@ -101,27 +107,87 @@ func readSysctl(name string) (data []byte, err error) {
 	return nil, err
 }
 
-// ProbeFree implements PortProber by binding the wildcard addresses without
-// address reuse, which fails if any socket holds the port.
+// ProbeFree implements PortProber. A bind without address reuse that succeeds
+// proves the port free, but it also fails on mere TIME_WAIT leftovers. Then
+// every local address is bound with address reuse, which only a live socket on
+// that same address blocks.
 func (c darwinCollector) ProbeFree(port uint16) (bool, error) {
 	for _, kind := range []int{syscall.SOCK_STREAM, syscall.SOCK_DGRAM} {
-		for _, address := range []syscall.Sockaddr{
-			&syscall.SockaddrInet4{Port: int(port)},
-			&syscall.SockaddrInet6{Port: int(port)},
-		} {
-			err := bindOnce(kind, address)
-			if errors.Is(err, syscall.EADDRINUSE) {
-				return false, nil
-			}
-			if err != nil {
-				return false, fmt.Errorf("probe port %d: %w", port, err)
-			}
+		free, err := bindAll(kind, wildcards(port), false)
+		if err != nil {
+			return false, fmt.Errorf("probe port %d: %w", port, err)
+		}
+		if free {
+			continue
+		}
+		addresses, err := localAddresses(port)
+		if err != nil {
+			return false, fmt.Errorf("probe port %d: %w", port, err)
+		}
+		free, err = bindAll(kind, append(wildcards(port), addresses...), true)
+		if err != nil {
+			return false, fmt.Errorf("probe port %d: %w", port, err)
+		}
+		if !free {
+			return false, nil
 		}
 	}
 	return true, nil
 }
 
-func bindOnce(kind int, address syscall.Sockaddr) error {
+func wildcards(port uint16) []syscall.Sockaddr {
+	return []syscall.Sockaddr{
+		&syscall.SockaddrInet4{Port: int(port)},
+		&syscall.SockaddrInet6{Port: int(port)},
+	}
+}
+
+// localAddresses lists every address of every network interface with port.
+func localAddresses(port uint16) ([]syscall.Sockaddr, error) {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return nil, err
+	}
+	var out []syscall.Sockaddr
+	for _, i := range interfaces {
+		addresses, err := i.Addrs()
+		if err != nil {
+			return nil, err
+		}
+		for _, address := range addresses {
+			network, ok := address.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			if v4 := network.IP.To4(); v4 != nil {
+				out = append(out, &syscall.SockaddrInet4{Port: int(port), Addr: [4]byte(v4)})
+				continue
+			}
+			v6 := &syscall.SockaddrInet6{Port: int(port), Addr: [16]byte(network.IP.To16())}
+			if network.IP.IsLinkLocalUnicast() {
+				v6.ZoneId = uint32(i.Index)
+			}
+			out = append(out, v6)
+		}
+	}
+	return out, nil
+}
+
+// bindAll reports whether every address can be bound.
+func bindAll(kind int, addresses []syscall.Sockaddr, reuse bool) (bool, error) {
+	for _, address := range addresses {
+		err := bindOnce(kind, address, reuse)
+		if errors.Is(err, syscall.EADDRINUSE) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func bindOnce(kind int, address syscall.Sockaddr, reuse bool) error {
 	family := syscall.AF_INET
 	if _, ok := address.(*syscall.SockaddrInet6); ok {
 		family = syscall.AF_INET6
@@ -133,6 +199,11 @@ func bindOnce(kind int, address syscall.Sockaddr) error {
 	defer func() { _ = syscall.Close(fd) }()
 	if family == syscall.AF_INET6 {
 		if err := syscall.SetsockoptInt(fd, syscall.IPPROTO_IPV6, syscall.IPV6_V6ONLY, 1); err != nil {
+			return err
+		}
+	}
+	if reuse {
+		if err := syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1); err != nil {
 			return err
 		}
 	}

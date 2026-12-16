@@ -15,23 +15,26 @@ const (
 	// both start with their own length.
 	pcblistEdgeLength = 24
 
-	recordPCB   = 0x10 // addresses and ports; starts the records of a socket
-	recordTCPCB = 0x20 // TCP state
+	recordSocket = 0x1  // owning user
+	recordPCB    = 0x10 // addresses and ports; starts the records of a socket
+	recordTCPCB  = 0x20 // TCP state
 
-	minPCBLength   = 80
-	minTCPCBLength = 40
+	minSocketLength = 68
+	minPCBLength    = 80
+	minTCPCBLength  = 40
 
 	offsetForeignPort = 16 // network byte order
 	offsetLocalPort   = 18 // network byte order
 	offsetVersionFlag = 44
 	offsetLocalAddr   = 64 // IPv6; an IPv4 address sits in the last 4 bytes
 	offsetTCPState    = 36
+	offsetSocketUID   = 64
 
 	flagIPv4 = 0x1
 	flagIPv6 = 0x2
 
 	tcpStateListen   = 1
-	tcpStateTimeWait = 10
+	tcpStateTimeWait = 10 // the highest state there is
 )
 
 var errPcblistLayout = errors.New("unknown socket list layout")
@@ -41,25 +44,31 @@ type pcbEntry struct {
 	addr                   netip.Addr
 	tcpState               uint32
 	hasTCPState            bool
+	uid                    uint32
+	hasUID                 bool
 }
 
 // parsePcblist parses the socket list of one protocol. Like the other parsers
 // it returns TCP listeners and TIME_WAIT sockets plus unconnected UDP sockets
-// (reported as listeners), all with PID 0. records is the number of sockets in
-// the list, in any state.
-func parsePcblist(data []byte, protocol Protocol) (sockets []Socket, records int, err error) {
+// (reported as listeners), all with PID 0. otherUser reports whether the list
+// holds a socket, in any state, of a user other than self.
+func parsePcblist(data []byte, protocol Protocol, self uint32) (sockets []Socket, otherUser bool, err error) {
 	if len(data) < pcblistEdgeLength || binary.LittleEndian.Uint32(data) != pcblistEdgeLength {
-		return nil, 0, fmt.Errorf("%w: bad header", errPcblistLayout)
+		return nil, false, fmt.Errorf("%w: bad header", errPcblistLayout)
 	}
 	entries, err := pcbEntries(data[pcblistEdgeLength:])
 	if err != nil {
-		return nil, 0, err
+		return nil, false, err
 	}
 
 	for _, e := range entries {
 		if protocol == TCP && !e.hasTCPState {
-			return nil, 0, fmt.Errorf("%w: TCP socket without state", errPcblistLayout)
+			return nil, false, fmt.Errorf("%w: TCP socket without state", errPcblistLayout)
 		}
+		if e.tcpState > tcpStateTimeWait {
+			return nil, false, fmt.Errorf("%w: TCP state %d", errPcblistLayout, e.tcpState)
+		}
+		otherUser = otherUser || e.hasUID && e.uid != self
 		if e.localPort == 0 {
 			continue
 		}
@@ -74,7 +83,7 @@ func parsePcblist(data []byte, protocol Protocol) (sockets []Socket, records int
 		}
 		sockets = append(sockets, Socket{Port: e.localPort, Protocol: protocol, Addr: e.addr, State: state})
 	}
-	return sockets, len(entries), nil
+	return sockets, otherUser, nil
 }
 
 // pcbEntries walks the records between header and trailer. Record types that
@@ -114,6 +123,13 @@ func pcbEntries(data []byte) ([]pcbEntry, error) {
 			last := &entries[len(entries)-1]
 			last.tcpState = binary.LittleEndian.Uint32(record[offsetTCPState:])
 			last.hasTCPState = true
+		case recordSocket:
+			if length < minSocketLength || len(entries) == 0 {
+				return nil, fmt.Errorf("%w: unexpected socket record", errPcblistLayout)
+			}
+			last := &entries[len(entries)-1]
+			last.uid = binary.LittleEndian.Uint32(record[offsetSocketUID:])
+			last.hasUID = true
 		default:
 			if len(entries) == 0 {
 				return nil, fmt.Errorf("%w: record before the first socket", errPcblistLayout)

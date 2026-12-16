@@ -23,7 +23,7 @@ func TestParsePcblist_RealFixtures(t *testing.T) {
 		{"pcblist_udp.bin", UDP, []Socket{sock(47104, UDP, "127.0.0.1", Listen, 0)}},
 	}
 	for _, tt := range tests {
-		got, records, err := parsePcblist(readFixture(t, tt.file), tt.protocol)
+		got, otherUser, err := parsePcblist(readFixture(t, tt.file), tt.protocol, 501)
 		if err != nil {
 			t.Fatalf("%s: %v", tt.file, err)
 		}
@@ -31,8 +31,9 @@ func TestParsePcblist_RealFixtures(t *testing.T) {
 		if !slices.Equal(got, tt.want) {
 			t.Errorf("%s: sockets = %v, want %v", tt.file, got, tt.want)
 		}
-		if records < len(tt.want) {
-			t.Errorf("%s: records = %d, want at least %d", tt.file, records, len(tt.want))
+		// The restricted view of the helper held no socket of another user.
+		if otherUser {
+			t.Errorf("%s: otherUser = true, want false", tt.file)
 		}
 	}
 }
@@ -75,14 +76,14 @@ func tcpcb(state uint32) []byte {
 func TestParsePcblist_StatesAndAddresses(t *testing.T) {
 	linkLocal := []byte{0xfe, 0x80, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}
 	data := pcblist(
-		pcb(3000, 0, 1, 0, 0, 0, 0), record(0x1, 104), tcpcb(1),
+		pcb(3000, 0, 1, 0, 0, 0, 0), owner(501), tcpcb(1),
 		pcb(3001, 5000, 1, 127, 0, 0, 1), tcpcb(10),
 		pcb(3002, 5000, 1, 127, 0, 0, 1), tcpcb(4),
 		pcb(3003, 0, 2, linkLocal...), tcpcb(1),
 		pcb(0, 0, 1), tcpcb(0),
 	)
 
-	got, records, err := parsePcblist(data, TCP)
+	got, _, err := parsePcblist(data, TCP, 501)
 	if err != nil {
 		t.Fatalf("parsePcblist: %v", err)
 	}
@@ -91,13 +92,13 @@ func TestParsePcblist_StatesAndAddresses(t *testing.T) {
 		sock(3001, TCP, "127.0.0.1", TimeWait, 0),
 		sock(3003, TCP, "fe80::1", Listen, 0),
 	}
-	if !slices.Equal(got, want) || records != 5 {
-		t.Errorf("parsePcblist = %v, %d records, want %v, 5", got, records, want)
+	if !slices.Equal(got, want) {
+		t.Errorf("parsePcblist = %v, want %v", got, want)
 	}
 }
 
 func TestParsePcblist_ConnectedUDPIsSkipped(t *testing.T) {
-	got, _, err := parsePcblist(pcblist(pcb(53, 0, 1), pcb(5353, 80, 1), pcb(0, 0, 1)), UDP)
+	got, _, err := parsePcblist(pcblist(pcb(53, 0, 1), pcb(5353, 80, 1), pcb(0, 0, 1)), UDP, 501)
 	if err != nil {
 		t.Fatalf("parsePcblist: %v", err)
 	}
@@ -107,9 +108,9 @@ func TestParsePcblist_ConnectedUDPIsSkipped(t *testing.T) {
 }
 
 func TestParsePcblist_EmptyList(t *testing.T) {
-	got, records, err := parsePcblist(pcblist(), TCP)
-	if err != nil || len(got) != 0 || records != 0 {
-		t.Errorf("parsePcblist = %v, %d, %v, want nothing and no error", got, records, err)
+	got, otherUser, err := parsePcblist(pcblist(), TCP, 501)
+	if err != nil || len(got) != 0 || otherUser {
+		t.Errorf("parsePcblist = %v, %v, %v, want nothing and no error", got, otherUser, err)
 	}
 }
 
@@ -133,11 +134,28 @@ func TestParsePcblist_UnusableDataIsAnError(t *testing.T) {
 		"tcp without state":    pcblist(pcb(3000, 0, 1)),
 		"state without pcb":    pcblist(tcpcb(1)),
 		"records but no pcb":   pcblist(record(0x1, 104)),
+		"unknown tcp state":    pcblist(pcb(3000, 0, 1), tcpcb(11)),
+		"short socket record":  pcblist(pcb(3000, 0, 1), record(0x1, 32), tcpcb(1)),
 		"second without state": pcblist(pcb(1, 0, 1), pcb(2, 0, 1), tcpcb(1)),
 	}
 	for name, data := range tests {
-		if got, _, err := parsePcblist(data, TCP); err == nil {
+		if got, _, err := parsePcblist(data, TCP, 501); err == nil {
 			t.Errorf("%s: parsePcblist = %v, want an error", name, got)
+		}
+	}
+}
+
+func owner(uid uint32) []byte {
+	r := record(0x1, 104)
+	binary.LittleEndian.PutUint32(r[64:], uid)
+	return r
+}
+
+func TestParsePcblist_ReportsSocketsOfOtherUsers(t *testing.T) {
+	for uid, want := range map[uint32]bool{501: false, 0: true, 65: true} {
+		_, got, err := parsePcblist(pcblist(pcb(53, 0, 1), owner(uid)), UDP, 501)
+		if err != nil || got != want {
+			t.Errorf("uid %d: otherUser = %v, %v, want %v", uid, got, err, want)
 		}
 	}
 }

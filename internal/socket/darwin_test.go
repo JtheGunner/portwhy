@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"os/exec"
 	"slices"
 	"testing"
@@ -15,6 +16,11 @@ import (
 )
 
 const lsofCommand = "lsof -nP -iTCP -sTCP:LISTEN -iUDP -F pPn"
+
+// otherUser is the socket of a system service, as every full list holds one.
+func otherUser() []byte {
+	return append(pcb(5353, 0, 1), owner(uint32(os.Getuid())+1)...)
+}
 
 // fakeCollector answers lsof with lsofOut and the two socket lists with tcp
 // and udp.
@@ -35,11 +41,11 @@ func listening(port uint16, addr ...byte) []byte {
 }
 
 func TestDarwinCollector_KernelOnlyListenerKeepsPIDZero(t *testing.T) {
-	got, err := fakeCollector("", pcblist(listening(3000)), pcblist()).Sockets(context.Background())
+	got, err := fakeCollector("", pcblist(listening(3000)), pcblist(otherUser())).Sockets(context.Background())
 	if err != nil {
 		t.Fatalf("Sockets: %v", err)
 	}
-	if want := []Socket{sock(3000, TCP, "0.0.0.0", Listen, 0)}; !slices.Equal(got, want) {
+	if want := []Socket{sock(3000, TCP, "0.0.0.0", Listen, 0), sock(5353, UDP, "0.0.0.0", Listen, 0)}; !slices.Equal(got, want) {
 		t.Errorf("Sockets() = %v, want %v", got, want)
 	}
 }
@@ -48,13 +54,14 @@ func TestDarwinCollector_LsofEntryWinsOverKernelList(t *testing.T) {
 	lsofOut := "p77\nPTCP\nn127.0.0.1:5000\n"
 	tcp := pcblist(listening(5000, 127, 0, 0, 1), listening(5001))
 
-	got, err := fakeCollector(lsofOut, tcp, pcblist()).Sockets(context.Background())
+	got, err := fakeCollector(lsofOut, tcp, pcblist(otherUser())).Sockets(context.Background())
 	if err != nil {
 		t.Fatalf("Sockets: %v", err)
 	}
 	want := []Socket{
 		sock(5000, TCP, "127.0.0.1", Listen, 77),
 		sock(5001, TCP, "0.0.0.0", Listen, 0),
+		sock(5353, UDP, "0.0.0.0", Listen, 0),
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("Sockets() = %v, want %v", got, want)
@@ -92,14 +99,14 @@ func exitError(t *testing.T, code string) error {
 }
 
 func TestDarwinCollector_LsofExitOneKeepsOutput(t *testing.T) {
-	c := fakeCollector("p9\nPTCP\nn*:4000\n", pcblist(listening(4000)), pcblist())
+	c := fakeCollector("p9\nPTCP\nn*:4000\n", pcblist(listening(4000)), pcblist(otherUser()))
 	c.runner.(*execx.Fake).Errors = map[string]error{lsofCommand: exitError(t, "1")}
 
 	got, err := c.Sockets(context.Background())
 	if err != nil {
 		t.Fatalf("Sockets: %v", err)
 	}
-	if want := []Socket{sock(4000, TCP, "0.0.0.0", Listen, 9)}; !slices.Equal(got, want) {
+	if want := []Socket{sock(4000, TCP, "0.0.0.0", Listen, 9), sock(5353, UDP, "0.0.0.0", Listen, 0)}; !slices.Equal(got, want) {
 		t.Errorf("Sockets() = %v, want %v", got, want)
 	}
 }
@@ -149,5 +156,62 @@ func TestDarwinCollector_ProbeFreeSeesLoopbackListener(t *testing.T) {
 	_ = l.Close()
 	if free, err := c.ProbeFree(port); err != nil || !free {
 		t.Errorf("ProbeFree after close = %v, %v, want true", free, err)
+	}
+}
+
+func TestDarwinCollector_DualStackIsOneSocket(t *testing.T) {
+	lsofOut := "p1642\nPTCP\nn*:8123\nPTCP\nn[::]:8123\n"
+	tcp := pcblist(append(pcb(8123, 0, 3), tcpcb(1)...))
+
+	got, err := fakeCollector(lsofOut, tcp, pcblist(otherUser())).Sockets(context.Background())
+	if err != nil {
+		t.Fatalf("Sockets: %v", err)
+	}
+	if !containsSocket(got, sock(8123, TCP, "0.0.0.0", Listen, 1642)) || len(got) != 2 {
+		t.Errorf("Sockets() = %v, want one socket on 8123 with its PID", got)
+	}
+}
+
+// A restricted view can hold sockets of the process itself, which must not
+// make it look complete.
+func TestDarwinCollector_OnlyOwnSocketsIsRestricted(t *testing.T) {
+	own := pcblist(append(pcb(5353, 0, 1), owner(uint32(os.Getuid()))...))
+
+	_, err := fakeCollector("", pcblist(), own).Sockets(context.Background())
+	if !errors.Is(err, ErrRestricted) {
+		t.Errorf("error = %v, want ErrRestricted", err)
+	}
+}
+
+func TestDarwinCollector_MissingLsofUDPSocketIsRestricted(t *testing.T) {
+	_, err := fakeCollector("p9\nPUDP\nn*:4000\n", pcblist(), pcblist(otherUser())).Sockets(context.Background())
+	if !errors.Is(err, ErrRestricted) {
+		t.Errorf("error = %v, want ErrRestricted", err)
+	}
+}
+
+func TestDarwinCollector_ProbeFreeIgnoresTimeWait(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := uint16(l.Addr().(*net.TCPAddr).Port)
+	client, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The side that closes first keeps the TIME_WAIT entry.
+	_ = server.Close()
+	_, _ = client.Read(make([]byte, 1))
+	_ = client.Close()
+	_ = l.Close()
+	time.Sleep(100 * time.Millisecond)
+
+	if free, err := (darwinCollector{}).ProbeFree(port); err != nil || !free {
+		t.Errorf("ProbeFree with a TIME_WAIT leftover = %v, %v, want true", free, err)
 	}
 }
