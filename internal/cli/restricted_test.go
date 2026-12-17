@@ -56,12 +56,12 @@ func (p probingSockets) ProbeFree(uint16) (bool, error) { return p.free, nil }
 func TestPortFree_RestrictedViewAsksTheSystem(t *testing.T) {
 	hidden := restrictedSockets()
 	for _, free := range []bool{true, false} {
-		got, err := portFree(probingSockets{hidden, free})(context.Background(), 3000)
+		got, err := portFree(probingSockets{hidden, free}, nil)(context.Background(), 3000)
 		if err != nil || got != free {
 			t.Errorf("probe %v: portFree = %v, %v", free, got, err)
 		}
 	}
-	if free, err := portFree(hidden)(context.Background(), 3000); free || err == nil {
+	if free, err := portFree(hidden, nil)(context.Background(), 3000); free || err == nil {
 		t.Errorf("without a probe: portFree = %v, %v, want an error", free, err)
 	}
 }

@@ -44,6 +44,9 @@ type Deps struct {
 	// Unicode; set from TERM and the locale.
 	ASCII bool
 	Pid   int
+	// Trace receives one line per port check and per stop while --kill runs;
+	// nil writes nothing. DefaultDeps fills it from PORTWHY_TRACE.
+	Trace io.Writer
 }
 
 // isTerminal reports whether f is attached to a terminal.
