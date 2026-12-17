@@ -3,6 +3,8 @@ package cli
 import (
 	"io"
 	"os"
+	"runtime"
+	"slices"
 
 	"golang.org/x/term"
 
@@ -65,20 +67,22 @@ func newDetector(fallback detect.Detector, platform ...detect.Detector) detect.D
 	// A missing home directory drops the per-user socket candidates and lets a
 	// repository in home count as a project.
 	home, _ := os.UserHomeDir()
-	var daemons []docker.API
-	for _, path := range docker.FindSockets(os.Getenv, home, docker.IsSocket) {
-		daemons = append(daemons, docker.NewClient(path))
+	env := docker.SocketEnv{GOOS: runtime.GOOS, Getenv: os.Getenv, UID: os.Getuid(), Home: home}
+	apis := map[docker.Engine][]docker.API{}
+	for _, e := range docker.FindEndpoints(env, docker.IsSocket, docker.ResolvePath) {
+		apis[e.Engine] = append(apis[e.Engine], docker.NewClient(e.Path))
 	}
-	return chainDetectors(daemons, home, fallback, platform...)
+	containers := docker.New(docker.DockerEngine, apis[docker.DockerEngine]...).With(docker.PodmanEngine, apis[docker.PodmanEngine]...)
+	return chainDetectors([]detect.Detector{containers}, home, fallback, platform...)
 }
 
-// chainDetectors orders the detectors: Docker first, because under Docker
-// Desktop, Colima and OrbStack the listening process is a VM helper that says
-// nothing about the container; then the guard that keeps such a helper from
-// being stopped; then the platform detectors, development servers and the
-// fallback.
-func chainDetectors(daemons []docker.API, home string, fallback detect.Detector, platform ...detect.Detector) detect.Detector {
-	chain := []detect.Detector{docker.New(daemons...), docker.GuardHelpers(fallback)}
+// chainDetectors orders the detectors: containers first (Docker, then Podman),
+// because under Docker Desktop, Colima, OrbStack and Podman Machine the
+// listening process is a VM helper that says nothing about the container; then
+// the guard that keeps such a helper from being stopped; then the platform
+// detectors, development servers and the fallback.
+func chainDetectors(containers []detect.Detector, home string, fallback detect.Detector, platform ...detect.Detector) detect.Detector {
+	chain := append(slices.Clone(containers), docker.GuardHelpers(fallback))
 	chain = append(chain, platform...)
 	// A development server is a plain process that fallback describes further.
 	chain = append(chain, devserver.New(fallback, devserver.OSFileSystem{}, home))

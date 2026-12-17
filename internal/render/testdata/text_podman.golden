@@ -1,0 +1,16 @@
+─────── :5432 · Podman container "db" (docker.io/library/postgres:16) ────────
+
+  ℹ  tcp 0.0.0.0
+
+     Uptime           3d 0h (since 2026-11-09 08:30)
+     Mapping          5432→5432
+     Host process     docker-proxy (PID 812)
+     Host user        root
+     Host started by  docker-proxy ← systemd
+     Host command     docker-proxy -host-port 5432
+     Host directory   /
+
+  →  Stop             podman stop db
+
+  ⚠  systemd unit "db.service" manages this container and may start it again; stop the unit to keep it down
+

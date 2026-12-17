@@ -24,6 +24,15 @@ type fakeAPI struct {
 	listCalls  int
 	inspectIDs []string
 	stoppedIDs []string
+
+	version      Version
+	versionErr   error
+	versionCalls int
+}
+
+func (f *fakeAPI) Version(context.Context) (Version, error) {
+	f.versionCalls++
+	return f.version, f.versionErr
 }
 
 func (f *fakeAPI) ListContainers(context.Context) ([]Container, error) {
@@ -73,7 +82,7 @@ func publishing(ips ...string) []Container {
 }
 
 func newTestDetector(api API) *Detector {
-	d := New(api)
+	d := New(DockerEngine, api)
 	d.now = func() time.Time { return time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC) }
 	return d
 }
@@ -361,7 +370,7 @@ func TestDetector_SilentFallbackOnHangingDaemon(t *testing.T) {
 	c.readTimeout = 100 * time.Millisecond
 
 	start := time.Now()
-	_, ok := New(c).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
+	_, ok := New(DockerEngine, c).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
 
 	if ok {
 		t.Error("Detect() matched against a hanging daemon")
@@ -435,7 +444,7 @@ func TestDetector_TriesNextDaemonWhenOneDoesNotAnswer(t *testing.T) {
 	dead := &fakeAPI{listErr: errors.New("connection refused")}
 	alive := &fakeAPI{containers: fixtureContainers(t), inspect: fixtureInspect(t)}
 
-	got, ok := New(dead, alive).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
+	got, ok := New(DockerEngine, dead, alive).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
 
 	if !ok {
 		t.Fatal("Detect() did not match through the second daemon")
@@ -448,14 +457,33 @@ func TestDetector_TriesNextDaemonWhenOneDoesNotAnswer(t *testing.T) {
 	}
 }
 
-func TestDetector_FirstAnsweringDaemonWins(t *testing.T) {
+func TestDetector_PreferredDaemonWinsForAPortBothPublish(t *testing.T) {
+	first := &fakeAPI{containers: fixtureContainers(t)}
+	second := &fakeAPI{containers: fixtureContainers(t)}
+
+	got, ok := New(DockerEngine, first, second).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
+
+	if !ok {
+		t.Fatal("Detect() did not match")
+	}
+	if err := got.Terminator.Terminate(context.Background()); err != nil {
+		t.Fatalf("Terminate error: %v", err)
+	}
+	if len(first.stoppedIDs) != 1 || len(second.stoppedIDs) != 0 {
+		t.Errorf("stopped by first %v, by second %v, want only the preferred daemon", first.stoppedIDs, second.stoppedIDs)
+	}
+}
+
+// A socket that answers first, for example DOCKER_HOST leading to Podman, must
+// not hide the containers of the daemons behind the other sockets.
+func TestDetector_AsksFurtherDaemonsForOtherPorts(t *testing.T) {
 	first := &fakeAPI{containers: publishing("0.0.0.0")}
 	second := &fakeAPI{containers: fixtureContainers(t)}
 
-	_, ok := New(first, second).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
+	_, ok := New(DockerEngine, first, second).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
 
-	if ok {
-		t.Error("Detect() used the containers of a lower-priority daemon")
+	if !ok {
+		t.Error("Detect() did not find a port that only the second daemon publishes")
 	}
 }
 
@@ -472,7 +500,7 @@ func TestDetector_HangingDaemonsAreAskedAtOnce(t *testing.T) {
 		c.readTimeout = 500 * time.Millisecond
 		return c
 	}
-	d := New(client(first), client(second), client(answering))
+	d := New(DockerEngine, client(first), client(second), client(answering))
 
 	start := time.Now()
 	_, ok := d.Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
@@ -487,7 +515,7 @@ func TestDetector_HangingDaemonsAreAskedAtOnce(t *testing.T) {
 }
 
 func TestDetector_NoDaemonNeverMatches(t *testing.T) {
-	if _, ok := New().Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil); ok {
+	if _, ok := New(DockerEngine).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil); ok {
 		t.Error("Detect() matched without any daemon")
 	}
 }

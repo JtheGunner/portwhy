@@ -38,6 +38,15 @@ type Container struct {
 	Names []string `json:"Names"`
 	Image string   `json:"Image"`
 	Ports []Port   `json:"Ports"`
+	// Labels is nil when the container has none.
+	Labels map[string]string `json:"Labels"`
+}
+
+// Version is the part of GET /version that portwhy uses.
+type Version struct {
+	Components []struct {
+		Name string `json:"Name"`
+	} `json:"Components"`
 }
 
 // Inspect is the part of GET /containers/<id>/json that portwhy uses.
@@ -52,14 +61,16 @@ type Inspect struct {
 	} `json:"HostConfig"`
 }
 
-// API is what the detector needs from the Docker daemon.
+// API is what the detector needs from a container engine.
 type API interface {
 	ListContainers(ctx context.Context) ([]Container, error)
 	InspectContainer(ctx context.Context, id string) (Inspect, error)
 	StopContainer(ctx context.Context, id string) error
+	Version(ctx context.Context) (Version, error)
 }
 
-// Client talks to the Docker Engine API over a Unix socket.
+// Client talks to the Docker Engine API, which Podman serves too, over a Unix
+// socket.
 type Client struct {
 	http        *http.Client
 	readTimeout time.Duration
@@ -96,6 +107,15 @@ func (c *Client) InspectContainer(ctx context.Context, id string) (Inspect, erro
 	var out Inspect
 	if err := c.getJSON(ctx, "/containers/"+url.PathEscape(id)+"/json", &out); err != nil {
 		return Inspect{}, fmt.Errorf("inspect container: %w", err)
+	}
+	return out, nil
+}
+
+// Version returns the version information of the engine.
+func (c *Client) Version(ctx context.Context) (Version, error) {
+	var out Version
+	if err := c.getJSON(ctx, "/version", &out); err != nil {
+		return Version{}, fmt.Errorf("get engine version: %w", err)
 	}
 	return out, nil
 }
@@ -138,13 +158,13 @@ func (c *Client) do(ctx context.Context, timeout time.Duration, method, path str
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("docker API request: %w", err)
+		return 0, nil, fmt.Errorf("container API request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
 	if err != nil {
-		return 0, nil, fmt.Errorf("read docker API response: %w", err)
+		return 0, nil, fmt.Errorf("read container API response: %w", err)
 	}
 	return resp.StatusCode, body, nil
 }
@@ -159,7 +179,7 @@ func statusError(status int, body []byte) error {
 		Message string `json:"message"`
 	}
 	if json.Unmarshal(body, &payload) == nil && payload.Message != "" {
-		return fmt.Errorf("docker API returned status %d: %s", status, textutil.Clean(payload.Message))
+		return fmt.Errorf("container API returned status %d: %s", status, textutil.Clean(payload.Message))
 	}
-	return fmt.Errorf("docker API returned status %d", status)
+	return fmt.Errorf("container API returned status %d", status)
 }

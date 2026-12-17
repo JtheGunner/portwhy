@@ -96,8 +96,9 @@ func TestForwardingHelper(t *testing.T) {
 	}
 
 	for name, in := range map[string]Input{
-		"explained as a container": {Socket: sk, Process: helper, Source: detect.SourceDocker},
-		"ordinary process":         {Socket: sk, Process: &proc.Process{PID: 700, Name: "node"}},
+		"explained as a container":        {Socket: sk, Process: helper, Source: detect.SourceDocker},
+		"explained as a Podman container": {Socket: sk, Process: helper, Source: detect.SourcePodman},
+		"ordinary process":                {Socket: sk, Process: &proc.Process{PID: 700, Name: "node"}},
 	} {
 		if got := Advise(in); len(got) != 0 {
 			t.Errorf("%s: advice = %+v, want none", name, got)

@@ -1,0 +1,12 @@
+[
+  {
+    "Id": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
+    "Names": ["/web"],
+    "Image": "docker.io/library/nginx:1.27",
+    "State": "running",
+    "Labels": {"PODMAN_SYSTEMD_UNIT": "web.service"},
+    "Ports": [
+      {"IP": "0.0.0.0", "PrivatePort": 80, "PublicPort": 8080, "Type": "tcp"}
+    ]
+  }
+]

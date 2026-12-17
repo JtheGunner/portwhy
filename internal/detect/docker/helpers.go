@@ -29,9 +29,15 @@ var helpers = map[string]Helper{
 	"vpnkit":             {Runtime: "Docker Desktop", vm: true},
 	"OrbStack Helper":    {Runtime: "OrbStack", vm: true},
 	"limactl":            {Runtime: limaRuntime, vm: true},
+	"gvproxy":            {Runtime: "Podman Machine", vm: true},
 	"docker-proxy":       {Runtime: "Docker"},
 	"rootlesskit":        {Runtime: "rootless Docker"},
-	"slirp4netns":        {Runtime: "rootless Docker"},
+	"slirp4netns":        {Runtime: "rootless Docker or Podman"},
+	"rootlessport":       {Runtime: "rootless Podman"},
+	"pasta":              {Runtime: "rootless Podman"},
+	"pasta.avx2":         {Runtime: "rootless Podman"},
+	// conmon holds the published ports of rootful Podman containers.
+	"conmon": {Runtime: "Podman"},
 }
 
 // HelperOf reports whether p is a known forwarding helper. A nil p, an owner

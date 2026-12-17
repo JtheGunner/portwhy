@@ -392,6 +392,34 @@ func TestRun_KillOnlyStopsFilteredPorts(t *testing.T) {
 	}
 }
 
+func TestRun_SourcePodmanIsSeparateFromDocker(t *testing.T) {
+	tests := []struct {
+		source string
+		want   string
+		absent string
+	}{
+		{"podman", "8080", "5432"},
+		{"docker", "5432", "8080"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.source, func(t *testing.T) {
+			d, stdout, _ := mixedDeps()
+			d.Detector = portDetector{sources: map[uint16]detect.Source{
+				3000: detect.SourceProcess,
+				5432: detect.SourceDocker,
+				8080: detect.SourcePodman,
+			}}
+
+			got := Run(context.Background(), d, nil, Flags{Source: []string{tt.source}, Plain: true})
+
+			out := stdout.String()
+			if got != exitBusy || !strings.HasPrefix(out, tt.want) || strings.Contains(out, tt.absent) {
+				t.Errorf("exit = %d, stdout = %q, want %s without %s", got, out, tt.want, tt.absent)
+			}
+		})
+	}
+}
+
 func TestRootCmd_SourceFlagAcceptsCommaSeparatedAndRepeated(t *testing.T) {
 	for _, args := range [][]string{
 		{"--source", "docker,process"},

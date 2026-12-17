@@ -1,0 +1,9 @@
+{
+  "Platform": {"Name": "linux/arm64/fedora-41"},
+  "Components": [
+    {"Name": "Podman Engine", "Version": "5.3.1"},
+    {"Name": "Conmon", "Version": "2.1.12"},
+    {"Name": "OCI Runtime (crun)", "Version": "1.19"}
+  ],
+  "Version": "5.3.1"
+}

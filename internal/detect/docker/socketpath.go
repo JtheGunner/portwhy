@@ -1,6 +1,6 @@
-// Package docker explains ports that a Docker container publishes and stops
-// the container through the Docker Engine API on its Unix socket. It never
-// uses the docker CLI or an SDK.
+// Package docker explains ports that a Docker or Podman container publishes and
+// stops the container through the Docker Engine API, which Podman serves too, on
+// its Unix socket. It never uses a CLI or an SDK.
 package docker
 
 import (

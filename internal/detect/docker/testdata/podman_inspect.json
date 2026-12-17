@@ -1,0 +1,5 @@
+{
+  "Id": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
+  "State": {"Running": true, "StartedAt": "2026-11-09T10:00:00.123456789Z"},
+  "HostConfig": {"RestartPolicy": {"Name": "always", "MaximumRetryCount": 0}}
+}

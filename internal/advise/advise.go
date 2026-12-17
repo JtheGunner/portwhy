@@ -74,7 +74,7 @@ func airplay(in Input) *Advice {
 // explained as a container is stopped through the container, so it needs none.
 func forwardingHelper(in Input) *Advice {
 	h, ok := docker.HelperOf(in.Process)
-	if !ok || in.Source == detect.SourceDocker {
+	if !ok || in.Source.IsContainer() {
 		return nil
 	}
 	return &Advice{Level: Warn, Text: "Port forwarding helper of " + h.Runtime + ". Do not kill it: that can take down the whole environment. Stop the container or VM that publishes the port instead."}
