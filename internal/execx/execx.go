@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -30,6 +31,9 @@ type Runner interface {
 
 type commandRunner struct {
 	timeout time.Duration
+	// attr, when set, is the process attributes of every command; the unix
+	// NewRunnerAs uses it to run commands as another user.
+	attr *syscall.SysProcAttr
 }
 
 // NewRunner returns a Runner that stops every command after timeout. A
@@ -58,6 +62,7 @@ func (r commandRunner) Run(ctx context.Context, name string, args ...string) ([]
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	cmd.WaitDelay = waitDelay
+	cmd.SysProcAttr = r.attr
 
 	if err := cmd.Run(); err != nil {
 		commandLine := Key(name, args...)
