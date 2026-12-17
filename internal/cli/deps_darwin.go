@@ -58,7 +58,7 @@ func DefaultDeps() Deps {
 		Sockets:     socket.NewDarwinCollector(runner),
 		Procs:       procs,
 		Names:       procs,
-		Detector:    newDetector(detect.NewGeneric(procs, os.Getpid()), launchdDetector),
+		Detector:    launchd.WarnRestart(newDetector(detect.NewGeneric(procs, os.Getpid()), launchdDetector)),
 		Stdout:      os.Stdout,
 		Stderr:      os.Stderr,
 		IsTTY:       isTerminal(os.Stdout),
