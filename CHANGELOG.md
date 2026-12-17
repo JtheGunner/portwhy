@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- macOS: a process that launchd started and that portwhy stops with a signal now carries a warning that a job with `KeepAlive` may start it again shortly after the stop. portwhy reports the port as free as soon as it is, so it cannot know about a later restart.
+
 ### Fixed
 - macOS: `sudo portwhy` now explains and stops launchd jobs and Homebrew services of the user who ran `sudo`, as it does without `sudo`. Homebrew services are stopped with that user's rights, because `brew` refuses to run as root. A root login without `sudo` still sees no user jobs.
 
