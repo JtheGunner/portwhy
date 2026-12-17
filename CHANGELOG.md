@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-17
+
 ### Changed
 - macOS: a process that launchd started and that portwhy stops with a signal now carries a warning that a job with `KeepAlive` may start it again shortly after the stop. portwhy reports the port as free as soon as it is, so it cannot know about a later restart.
 
@@ -129,7 +131,8 @@ First release.
 - Shell completion for bash, zsh and fish via `portwhy completion <shell>`.
 - Pre-built binaries for macOS and Linux on amd64 and arm64, and a Homebrew tap (`JtheGunner/tap`).
 
-[Unreleased]: https://github.com/JtheGunner/portwhy/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/JtheGunner/portwhy/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/JtheGunner/portwhy/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/JtheGunner/portwhy/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/JtheGunner/portwhy/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/JtheGunner/portwhy/compare/v0.3.1...v0.3.2
