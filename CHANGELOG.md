@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
 ### Added
 - Development servers are named with their framework (Vite, Next.js, Django, Rails, `artisan serve`, `http.server`), project folder and Git branch. JSON output gains the `details` entries `Framework`, `Project` and `Branch`. The JSON `title` stays the process name.
 - The detail view shows the start time next to the uptime.
@@ -110,7 +112,8 @@ First release.
 - Shell completion for bash, zsh and fish via `portwhy completion <shell>`.
 - Pre-built binaries for macOS and Linux on amd64 and arm64, and a Homebrew tap (`JtheGunner/tap`).
 
-[Unreleased]: https://github.com/JtheGunner/portwhy/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/JtheGunner/portwhy/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/JtheGunner/portwhy/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/JtheGunner/portwhy/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/JtheGunner/portwhy/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/JtheGunner/portwhy/compare/v0.2.0...v0.3.0
