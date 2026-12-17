@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-17
+
+### Added
+- `PORTWHY_TRACE=<file>` makes `--kill` append one line per stop and per port check (time, way, duration, result) to the file. It is meant for diagnosing a port that is reported as still busy after a stop; without the variable nothing is written.
+
 ### Fixed
 - macOS: portwhy no longer fails with a timeout when a network mount (SMB, NFS) is unreachable. `lsof` is run with `-b -w`, so it skips the blocking calls instead of waiting for the mount.
 
@@ -115,7 +120,8 @@ First release.
 - Shell completion for bash, zsh and fish via `portwhy completion <shell>`.
 - Pre-built binaries for macOS and Linux on amd64 and arm64, and a Homebrew tap (`JtheGunner/tap`).
 
-[Unreleased]: https://github.com/JtheGunner/portwhy/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/JtheGunner/portwhy/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/JtheGunner/portwhy/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/JtheGunner/portwhy/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/JtheGunner/portwhy/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/JtheGunner/portwhy/compare/v0.3.0...v0.3.1
