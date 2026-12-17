@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- macOS: `sudo portwhy` now explains and stops launchd jobs and Homebrew services of the user who ran `sudo`, as it does without `sudo`. Homebrew services are stopped with that user's rights, because `brew` refuses to run as root. A root login without `sudo` still sees no user jobs.
+
+### Security
+- macOS: `ps`, `lsof`, `launchctl` and `brew` are run from their fixed system locations instead of being searched on `PATH`. A missing tool is an error and never falls back to `PATH`.
+
 ## [0.4.1] - 2026-12-17
 
 ### Added

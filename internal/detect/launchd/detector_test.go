@@ -342,3 +342,84 @@ func TestDetector_ExplainsProcessFacts(t *testing.T) {
 		}
 	}
 }
+
+const (
+	testLaunchctl = "/bin/launchctl"
+	sudoListKey   = "/bin/launchctl asuser 501 /bin/launchctl list"
+)
+
+func sudoListRunner(t *testing.T) *execx.Fake {
+	t.Helper()
+	return &execx.Fake{Responses: map[string][]byte{sudoListKey: fixture(t, "launchctl_list.txt")}}
+}
+
+func newTestSudoDetector(query, stop, brew execx.Runner, owner int) *Detector {
+	d := NewSudoDetector(query, stop, brew, testLaunchctl, owner)
+	d.now = func() time.Time { return time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC) }
+	return d
+}
+
+func TestSudoDetector_ReadsTheOwnersDomain(t *testing.T) {
+	query := sudoListRunner(t)
+
+	got, ok := newTestSudoDetector(query, &execx.Fake{}, &execx.Fake{}, testUID).
+		Detect(context.Background(), testSocket, process(3863, 1, "node"))
+
+	if !ok {
+		t.Fatal("Detect() did not match a job of the user who ran sudo")
+	}
+	if v := detail(got.Details, "Domain"); v != "gui/501" {
+		t.Errorf("Domain = %q, want gui/501", v)
+	}
+	if calls := query.Calls(); len(calls) != 1 || calls[0] != sudoListKey {
+		t.Errorf("ran %v, want [%s]", calls, sudoListKey)
+	}
+}
+
+func TestSudoDetector_StopsAJobInTheOwnersDomain(t *testing.T) {
+	const want = "/bin/launchctl bootout gui/501/ai.openclaw.gateway"
+	stop := &execx.Fake{Responses: map[string][]byte{want: nil}}
+	got, _ := newTestSudoDetector(sudoListRunner(t), stop, &execx.Fake{}, testUID).
+		Detect(context.Background(), testSocket, process(3863, 1, "node"))
+
+	if err := got.Terminator.Terminate(context.Background()); err != nil {
+		t.Fatalf("Terminate error: %v", err)
+	}
+	if calls := stop.Calls(); len(calls) != 1 || calls[0] != want {
+		t.Errorf("ran %v, want [%s]", calls, want)
+	}
+}
+
+func TestSudoDetector_StopsAHomebrewServiceThroughTheBrewRunner(t *testing.T) {
+	const want = "brew services stop php@8.4"
+	stop := &execx.Fake{}
+	brew := &execx.Fake{Responses: map[string][]byte{want: nil}}
+	got, _ := newTestSudoDetector(sudoListRunner(t), stop, brew, testUID).
+		Detect(context.Background(), testSocket, process(3884, 1, "php-fpm"))
+
+	if err := got.Terminator.Terminate(context.Background()); err != nil {
+		t.Fatalf("Terminate error: %v", err)
+	}
+	if calls := brew.Calls(); len(calls) != 1 || calls[0] != want {
+		t.Errorf("brew runner ran %v, want [%s]", calls, want)
+	}
+	if calls := stop.Calls(); len(calls) != 0 {
+		t.Errorf("stop runner ran %v, want nothing: brew must not run as root", calls)
+	}
+}
+
+func TestSudoDetector_WithoutAnOwnerIsNotMatched(t *testing.T) {
+	for _, owner := range []int{0, -1} {
+		query := sudoListRunner(t)
+
+		_, ok := newTestSudoDetector(query, &execx.Fake{}, &execx.Fake{}, owner).
+			Detect(context.Background(), testSocket, process(3884, 1, "php-fpm"))
+
+		if ok {
+			t.Errorf("owner %d: Detect() matched", owner)
+		}
+		if calls := query.Calls(); len(calls) != 0 {
+			t.Errorf("owner %d: ran %v, want no launchctl call", owner, calls)
+		}
+	}
+}

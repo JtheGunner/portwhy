@@ -33,17 +33,25 @@ const (
 // match a name that starts with '-', so a name is never read as an option.
 var formulaNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9@._+-]*$`)
 
-// Detector explains a socket whose owner is a launchd job of the current
-// user. It only knows the user's own domain, so system daemons and every job
-// when running as root fall through to the next detector, as does everything
-// when launchctl cannot be queried.
+// Detector explains a socket whose owner is a launchd job of one user's
+// domain. It only knows that domain, so system daemons fall through to the
+// next detector, as does everything when launchctl cannot be queried. Run as
+// root without a user to act for, it matches nothing.
 //
 // The job list is read at most once per Detector.
 type Detector struct {
 	query execx.Runner
 	stop  execx.Runner
-	uid   int
-	now   func() time.Time
+	brew  execx.Runner
+	// uid is the user whose domain is explained and stopped; 0 or less means
+	// there is none.
+	uid int
+	// launchctl is the command that lists and unloads jobs.
+	launchctl string
+	// asUser is set when portwhy runs as root on behalf of uid (sudo): the
+	// listing then has to enter that user's domain.
+	asUser bool
+	now    func() time.Time
 
 	once   sync.Once
 	labels map[int]string
@@ -53,13 +61,25 @@ type Detector struct {
 // the quick launchctl listing; stop runs "launchctl bootout" and "brew
 // services stop", which wait for the process to end and need a longer timeout.
 func NewDetector(query, stop execx.Runner, uid int) *Detector {
-	return &Detector{query: query, stop: stop, uid: uid, now: time.Now}
+	return &Detector{query: query, stop: stop, brew: stop, uid: uid, launchctl: "launchctl", now: time.Now}
+}
+
+// NewSudoDetector returns a Detector for portwhy running as root on behalf of
+// the user with the given uid, the one who ran sudo. The jobs are listed in
+// that user's domain with "launchctl asuser", jobs are unloaded from that
+// domain, and Homebrew services are stopped through brew, a runner that has
+// dropped root: brew refuses to run as root and its services belong to the
+// user. launchctl is the command to run for launchctl, normally an absolute
+// path, because "launchctl asuser" starts the listing by that name as well. An
+// owner of 0 or less matches nothing.
+func NewSudoDetector(query, stop, brew execx.Runner, launchctl string, owner int) *Detector {
+	return &Detector{query: query, stop: stop, brew: brew, uid: owner, launchctl: launchctl, asUser: true, now: time.Now}
 }
 
 // Detect implements detect.Detector.
 func (d *Detector) Detect(ctx context.Context, _ socket.Socket, p *proc.Process) (*detect.Explanation, bool) {
 	// The system domain (root) is out of scope, and "gui/0" does not exist.
-	if d.uid == 0 || p == nil {
+	if d.uid <= 0 || p == nil {
 		return nil, false
 	}
 	label := d.jobLabel(ctx, p)
@@ -71,13 +91,13 @@ func (d *Detector) Detect(ctx context.Context, _ socket.Socket, p *proc.Process)
 	if name, ok := homebrewName(label); ok {
 		e.Title = fmt.Sprintf("Homebrew service %q", textutil.Clean(name))
 		e.Details = append(e.Details, detect.Detail{Key: "Label", Value: textutil.Clean(label)})
-		e.Terminator = newTerminator(d.stop, label, "brew", "services", "stop", name)
+		e.Terminator = newTerminator(d.brew, label, "brew", "services", "stop", name)
 	} else {
 		domain := "gui/" + strconv.Itoa(d.uid)
 		e.Title = fmt.Sprintf("launchd job %q", textutil.Clean(label))
 		e.Details = append(e.Details, detect.Detail{Key: "Domain", Value: domain})
 		e.Hints = []string{"launchd restarts it after a plain kill if KeepAlive is set; unloading the job keeps it down until the next login"}
-		e.Terminator = newTerminator(d.stop, label, "launchctl", "bootout", domain+"/"+label)
+		e.Terminator = newTerminator(d.stop, label, d.launchctl, "bootout", domain+"/"+label)
 	}
 	e.Details = append(e.Details, detect.Detail{Key: "Process", Value: fmt.Sprintf("%s (PID %d)", textutil.Clean(p.Name), p.PID)})
 	e.Details = append(e.Details, detect.UptimeDetails(p.Started, d.now())...)
@@ -106,11 +126,19 @@ func (d *Detector) labelOf(ctx context.Context, pid int) string {
 	d.once.Do(func() {
 		// A failed listing leaves the map empty and is not retried: every port
 		// of the run then falls through to the generic detector at once.
-		if out, err := d.query.Run(ctx, "launchctl", "list"); err == nil {
+		if out, err := d.query.Run(ctx, d.launchctl, d.listArgs()...); err == nil {
 			d.labels = parseLaunchctlList(out)
 		}
 	})
 	return d.labels[pid]
+}
+
+// listArgs returns the arguments that list the jobs of the user's domain.
+func (d *Detector) listArgs() []string {
+	if d.asUser {
+		return []string{"asuser", strconv.Itoa(d.uid), d.launchctl, "list"}
+	}
+	return []string{"list"}
 }
 
 // homebrewName returns the formula name of a Homebrew service label.
