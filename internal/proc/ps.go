@@ -110,9 +110,10 @@ func classifyPSError(pid int, err error) error {
 }
 
 // readCwd returns the working directory of pid, or "" when lsof fails or has
-// nothing to report (for example for another user's process).
+// nothing to report (for example for another user's process). -b -w keep lsof
+// from blocking on an unreachable network mount.
 func (r *psReader) readCwd(ctx context.Context, pid int) string {
-	out, err := r.runner.Run(ctx, "lsof", "-a", "-p", strconv.Itoa(pid), "-d", "cwd", "-Fn")
+	out, err := r.runner.Run(ctx, "lsof", "-b", "-w", "-a", "-p", strconv.Itoa(pid), "-d", "cwd", "-Fn")
 	if err != nil {
 		return ""
 	}

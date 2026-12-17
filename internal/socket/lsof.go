@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// parseLsof parses the output of "lsof -nP -iTCP -sTCP:LISTEN -iUDP -F pPn".
+// parseLsof parses the output of "lsof -b -w -nP -iTCP -sTCP:LISTEN -iUDP -F pPn".
 //
 // The field output is line oriented: a "p" line starts a process, a "P" line
 // names the protocol of the following file and an "n" line carries its name.

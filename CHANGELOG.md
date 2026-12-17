@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- macOS: portwhy no longer fails with a timeout when a network mount (SMB, NFS) is unreachable. `lsof` is run with `-b -w`, so it skips the blocking calls instead of waiting for the mount.
+
 ## [0.4.0] - 2026-12-17
 
 ### Added

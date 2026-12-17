@@ -18,7 +18,7 @@ const (
 	allCommKey = "ps -axww -o pid=,comm="
 )
 
-func cwdsKey(pids string) string { return "lsof -a -d cwd -p " + pids + " -Fpn" }
+func cwdsKey(pids string) string { return "lsof -b -w -a -d cwd -p " + pids + " -Fpn" }
 
 func bulkFake(pids string) *execx.Fake {
 	all := slices.Concat(
