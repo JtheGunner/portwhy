@@ -16,7 +16,7 @@ import (
 	"github.com/JtheGunner/portwhy/internal/execx"
 )
 
-const lsofCommand = "lsof -nP -iTCP -sTCP:LISTEN -iUDP -F pPn"
+const lsofCommand = "lsof -b -w -nP -iTCP -sTCP:LISTEN -iUDP -F pPn"
 
 // otherUser is the socket of a system service, as every full list holds one.
 func otherUser() []byte {

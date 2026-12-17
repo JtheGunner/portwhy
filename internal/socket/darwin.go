@@ -224,8 +224,14 @@ func bindOnce(kind int, address syscall.Sockaddr, reuse bool) error {
 	return syscall.Bind(fd, address)
 }
 
+// lsofSockets lists the listeners lsof can attribute to a PID. -b keeps lsof
+// from calling stat, lstat or readlink where they could block: with an
+// unreachable network mount (SMB, NFS) it otherwise hangs until the command
+// timeout and portwhy fails for the whole machine. -w silences the warnings
+// that -b would not remove. What lsof then leaves out is still in the kernel
+// list, so such a port keeps PID 0 and is never reported as free.
 func (c darwinCollector) lsofSockets(ctx context.Context) ([]Socket, error) {
-	out, err := c.runner.Run(ctx, "lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-iUDP", "-F", "pPn")
+	out, err := c.runner.Run(ctx, "lsof", "-b", "-w", "-nP", "-iTCP", "-sTCP:LISTEN", "-iUDP", "-F", "pPn")
 	if err != nil && !isLsofNothingFound(err) {
 		return nil, fmt.Errorf("list sockets with lsof: %w", err)
 	}

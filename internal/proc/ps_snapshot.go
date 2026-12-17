@@ -37,14 +37,16 @@ func (r *psReader) Snapshot(ctx context.Context, pids []int) Reader {
 }
 
 // readCwds returns the working directories of pids. lsof exits 1 when one of
-// them has nothing to report, so its output counts even then.
+// them has nothing to report, so its output counts even then. -b -w keep lsof
+// from blocking on an unreachable network mount, see lsofSockets in package
+// socket.
 func (r *psReader) readCwds(ctx context.Context, pids []int) map[int]string {
 	sorted := slices.Compact(slices.Sorted(slices.Values(pids)))
 	list := make([]string, len(sorted))
 	for i, pid := range sorted {
 		list[i] = strconv.Itoa(pid)
 	}
-	out, _ := r.runner.Run(ctx, "lsof", "-a", "-d", "cwd", "-p", strings.Join(list, ","), "-Fpn")
+	out, _ := r.runner.Run(ctx, "lsof", "-b", "-w", "-a", "-d", "cwd", "-p", strings.Join(list, ","), "-Fpn")
 	return parseLsofCwds(out)
 }
 

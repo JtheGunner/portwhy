@@ -35,9 +35,9 @@ func psFake(n int) (*execx.Fake, []socket.Socket) {
 		sockets[i] = sock(uint16(3000+i), socket.Listen, "127.0.0.1", pid)
 	}
 	return &execx.Fake{Responses: map[string][]byte{
-		"ps -axww -o pid=,ppid=,user=,lstart=,command=":          []byte(all.String()),
-		"ps -axww -o pid=,comm=":                                 []byte(comm.String()),
-		"lsof -a -d cwd -p " + strings.Join(pids, ",") + " -Fpn": nil,
+		"ps -axww -o pid=,ppid=,user=,lstart=,command=":                []byte(all.String()),
+		"ps -axww -o pid=,comm=":                                       []byte(comm.String()),
+		"lsof -b -w -a -d cwd -p " + strings.Join(pids, ",") + " -Fpn": nil,
 	}}, sockets
 }
 
@@ -69,7 +69,7 @@ func TestExplain_TerminatorRereadsTheProcessBeforeSignalling(t *testing.T) {
 	// The PID now belongs to a process that started later.
 	single := fmt.Sprintf("ps -o pid=,ppid=,user=,lstart=,command= -p %d", firstFakePID)
 	fake.Responses[single] = []byte(fmt.Sprintf("%d 1 dev Fri Nov 13 02:36:39 2026 /bin/other\n", firstFakePID))
-	fake.Responses[fmt.Sprintf("lsof -a -p %d -d cwd -Fn", firstFakePID)] = nil
+	fake.Responses[fmt.Sprintf("lsof -b -w -a -p %d -d cwd -Fn", firstFakePID)] = nil
 	fake.Responses["ps -o pid=,ppid=,user=,lstart=,command= -p 1"] = []byte("1 0 root Thu Nov 12 02:36:39 2026 /sbin/launchd\n")
 
 	reports, err := Service{

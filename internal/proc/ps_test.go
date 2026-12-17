@@ -44,7 +44,7 @@ func commKey(pid int) string {
 }
 
 func lsofKey(pid int) string {
-	return execx.Key("lsof", "-a", "-p", fmt.Sprint(pid), "-d", "cwd", "-Fn")
+	return execx.Key("lsof", "-b", "-w", "-a", "-p", fmt.Sprint(pid), "-d", "cwd", "-Fn")
 }
 
 func psLine(pid, ppid int, command string) []byte {
