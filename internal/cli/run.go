@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/JtheGunner/portwhy/internal/detect"
 	"github.com/JtheGunner/portwhy/internal/detect/docker"
@@ -188,7 +190,7 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 		In:          d.Stdin,
 		Out:         d.Stderr,
 	}
-	check := portFree(d.Sockets)
+	check := portFree(d.Sockets, d.Trace)
 	// outcomes holds the result of the one stop attempt per command.
 	outcomes := make(map[string]error)
 	ropts := textOptions(d, nil, flags, nil)
@@ -275,8 +277,11 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 				o := opts
 				// Earlier ports are already dealt with.
 				o.Ports = portsStoppedBy(reports[n:], key)
+				stopped := time.Now()
 				err = kill.Run(ctx, t, r.Port, o, nil)
 				outcomes[key] = err
+				tracef(d.Trace, "%s stop %s took=%s err=%v",
+					stopped.Format(traceTimeLayout), key, time.Since(stopped).Round(time.Millisecond), err)
 			}
 			if err == nil && !flags.DryRun {
 				err = kill.Verify(ctx, r.Port, opts, check)
@@ -374,9 +379,20 @@ func portIsFree(ctx context.Context, check kill.PortChecker, port uint16) bool {
 }
 
 // portFree returns a kill.PortChecker that treats any listening socket on the
-// port, including one whose owner is not visible, as busy.
-func portFree(c socket.Collector) kill.PortChecker {
-	return func(ctx context.Context, port uint16) (bool, error) {
+// port, including one whose owner is not visible, as busy. With a trace writer
+// every check leaves one line: when it ran, whether the socket list ("sockets")
+// or the system probe ("probe") decided, how long it took and what it found.
+func portFree(c socket.Collector, trace io.Writer) kill.PortChecker {
+	return func(ctx context.Context, port uint16) (free bool, err error) {
+		started, via := time.Now(), "sockets"
+		defer func() {
+			detail := ""
+			if err != nil {
+				detail = fmt.Sprintf(" err=%v", err)
+			}
+			tracef(trace, "%s port %d free=%v via=%s took=%s%s",
+				started.Format(traceTimeLayout), port, free, via, time.Since(started).Round(time.Millisecond), detail)
+		}()
 		sockets, err := c.Sockets(ctx)
 		prober, canProbe := c.(socket.PortProber)
 		restricted := errors.Is(err, socket.ErrRestricted) && canProbe
@@ -390,6 +406,7 @@ func portFree(c socket.Collector) kill.PortChecker {
 		}
 		if restricted {
 			// The holder may be hidden, so only the system can say "free".
+			via = "probe"
 			return prober.ProbeFree(port)
 		}
 		return true, nil

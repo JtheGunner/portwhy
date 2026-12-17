@@ -41,5 +41,6 @@ func DefaultDeps() Deps {
 		StdinIsTTY:  isTerminal(os.Stdin),
 		StderrIsTTY: isTerminal(os.Stderr),
 		Pid:         os.Getpid(),
+		Trace:       openTrace(os.Getenv, os.Stderr),
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -196,6 +197,7 @@ func freePort(t *testing.T) int {
 func portwhy(t *testing.T, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
 	cmd := exec.Command(binary, args...)
+	cmd.Env = append(os.Environ(), "PORTWHY_TRACE="+traceFile(t))
 	var o, e bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &o, &e
 	err := cmd.Run()
@@ -208,6 +210,33 @@ func portwhy(t *testing.T, args ...string) (stdout, stderr string, code int) {
 		t.Fatalf("run portwhy: %v", err)
 	}
 	return o.String(), e.String(), code
+}
+
+// traceFiles maps a test name to the file its portwhy runs write their check
+// trace to.
+var traceFiles sync.Map
+
+// traceFile returns the PORTWHY_TRACE file of t. When t fails, the trace is
+// added to the test output: it shows when each port check after a stop ran,
+// which way it decided and how it ended, which a flaky --kill run otherwise
+// leaves no trace of.
+func traceFile(t *testing.T) string {
+	t.Helper()
+	if path, ok := traceFiles.Load(t.Name()); ok {
+		return path.(string)
+	}
+	path := filepath.Join(t.TempDir(), "portwhy-trace.log")
+	traceFiles.Store(t.Name(), path)
+	t.Cleanup(func() {
+		traceFiles.Delete(t.Name())
+		if !t.Failed() {
+			return
+		}
+		if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
+			t.Logf("portwhy trace (PORTWHY_TRACE):\n%s", data)
+		}
+	})
+	return path
 }
 
 type jsonOutput struct {
@@ -481,5 +510,26 @@ func TestE2E_CompletionScripts(t *testing.T) {
 				t.Fatalf("exit code = %d, stdout empty = %v\nstderr: %s", code, stdout == "", stderr)
 			}
 		})
+	}
+}
+
+// PORTWHY_TRACE records the stop and the checks that follow it, so a flaky
+// --kill run can be explained afterwards.
+func TestE2E_TraceRecordsTheStopAndTheChecks(t *testing.T) {
+	port, _ := startSoleListener(t)
+	_, stderr, code := portwhy(t, strconv.Itoa(port), "-k", "-y")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0\nstderr: %s", code, stderr)
+	}
+
+	data, err := os.ReadFile(traceFile(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace := string(data)
+	for _, want := range []string{" stop ", fmt.Sprintf("port %d free=true via=", port), "took="} {
+		if !strings.Contains(trace, want) {
+			t.Errorf("trace lacks %q:\n%s", want, trace)
+		}
 	}
 }

@@ -23,6 +23,7 @@ Go CLI: `portwhy <port>` explains why a local port is taken (process, container,
 
 ## Testing
 
+- `PORTWHY_TRACE=<file>` makes `--kill` append one line per stop and per port check to that file (time, way, duration, result). The e2e helper sets it for every portwhy run and prints the file when a test fails, so a flaky `--kill` run explains itself. Never set it in normal use.
 - Text and JSON output are covered by golden files in `internal/render/testdata`; refresh with `go test ./internal/render -update` and review the diff by eye.
 - End-to-end tests carry the `e2e` build tag: `go test -tags e2e ./e2e`. They run on ubuntu and macOS CI.
   - Docker tests are skipped without a reachable daemon and `docker` CLI (the tests may use the CLI for their own containers, portwhy never does). They build a `FROM scratch` image from `e2e/testdata/listener`, so nothing is pulled.
