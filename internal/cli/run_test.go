@@ -1048,3 +1048,40 @@ func TestRun_KillTwoHoldersRedirectedStdoutSaysSoOnce(t *testing.T) {
 		t.Errorf("exit = %d, stderr = %q, want 3 and the reason once", code, stderr.String())
 	}
 }
+
+type identifiedTerminator struct {
+	*fakeTerminator
+	id string
+}
+
+func (i identifiedTerminator) CauseID() string { return i.id }
+
+// Two containers of the same name in two Podman sockets have the same stop
+// command. Each must be asked about and stopped on its own.
+func TestRun_KillStopsEqualCommandsOfDifferentCauses(t *testing.T) {
+	first := &fakeTerminator{describe: "podman stop web"}
+	second := &fakeTerminator{describe: "podman stop web"}
+	for name, ports := range map[string][]socket.Socket{
+		"two ports":       {listener(3000, 42), listener(4000, 43)},
+		"two on the port": {listener(3000, 42), listener(3000, 43)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			first.calls, second.calls = 0, 0
+			d, _ := killDeps(nil, &freeingSockets{})
+			d.Sockets = fakeSockets{sockets: ports}
+			d.Detector = detectorByPID{42: identifiedTerminator{first, "a"}, 43: identifiedTerminator{second, "b"}}
+
+			Run(context.Background(), d, []string{"3000-4000"}, Flags{Kill: true, Yes: true})
+
+			if first.calls != 1 || second.calls != 1 {
+				t.Errorf("Terminate calls = %d and %d, want 1 each", first.calls, second.calls)
+			}
+		})
+	}
+}
+
+type detectorByPID map[int]kill.Terminator
+
+func (d detectorByPID) Detect(_ context.Context, _ socket.Socket, p *proc.Process) (*detect.Explanation, bool) {
+	return &detect.Explanation{Source: detect.SourcePodman, Terminator: d[p.PID]}, true
+}

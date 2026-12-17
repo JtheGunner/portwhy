@@ -10,7 +10,7 @@ Go CLI: `portwhy <port>` explains why a local port is taken (process, container,
 
 ## Architecture
 
-`socket` → `proc` → `detect` (docker, then one per Podman socket → forwarding helper guard → systemd | launchd → devserver → generic) → `advise` → `report` → `render`; `kill` executes the `Terminator` a detector returns. OS-specific code only in `socket`, `proc`, `detect/systemd`, `detect/launchd`, `cli/deps_*.go` behind build tags and interfaces. Keep `cmd/portwhy/main.go` to startup and exit code.
+`socket` → `proc` → `detect` (docker, asking all Docker and Podman sockets → forwarding helper guard → systemd | launchd → devserver → generic) → `advise` → `report` → `render`; `kill` executes the `Terminator` a detector returns. OS-specific code only in `socket`, `proc`, `detect/systemd`, `detect/launchd`, `cli/deps_*.go` behind build tags and interfaces. Keep `cmd/portwhy/main.go` to startup and exit code.
 
 ## Hard rules
 

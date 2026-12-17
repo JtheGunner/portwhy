@@ -15,39 +15,34 @@ type SocketEnv struct {
 	Home   string
 }
 
-// Endpoint is the API sockets of one engine, the preferred one first, and the
-// engine implied by how they were found.
+// Endpoint is one API socket and the engine implied by how it was found.
 type Endpoint struct {
-	Paths  []string
+	Path   string
 	Engine Engine
 }
 
-// FindEndpoints returns what to ask: the Docker sockets of FindSockets as one
-// endpoint, of which the first that answers counts, then every Podman socket on
-// its own, so that all of them are asked. Paths that resolve to the same socket
-// are listed once. A Docker path that is an alias of a Podman socket, such as a
-// linked docker.sock, is left to Podman: it must not stand in for Docker.
+// FindEndpoints returns the API sockets to ask: the Docker sockets of
+// FindSockets first, then the Podman sockets. Paths that resolve to the same
+// socket are listed once. A Docker path that is an alias of a Podman socket,
+// such as a linked docker.sock, is left to the Podman path.
 func FindEndpoints(env SocketEnv, isSocket func(string) bool, resolve func(string) string) []Endpoint {
 	var podman []Endpoint
 	seen := map[string]bool{}
 	for _, path := range FindPodmanSockets(env, isSocket) {
 		if target := resolve(path); !seen[target] {
 			seen[target] = true
-			podman = append(podman, Endpoint{Paths: []string{path}, Engine: PodmanEngine})
+			podman = append(podman, Endpoint{Path: path, Engine: PodmanEngine})
 		}
 	}
 
-	var dockerPaths []string
+	var out []Endpoint
 	for _, path := range FindSockets(env.Getenv, env.Home, isSocket) {
 		if target := resolve(path); !seen[target] {
 			seen[target] = true
-			dockerPaths = append(dockerPaths, path)
+			out = append(out, Endpoint{Path: path, Engine: DockerEngine})
 		}
 	}
-	if len(dockerPaths) == 0 {
-		return podman
-	}
-	return append([]Endpoint{{Paths: dockerPaths, Engine: DockerEngine}}, podman...)
+	return append(out, podman...)
 }
 
 // FindPodmanSockets returns the Podman API sockets that exist, in this order:

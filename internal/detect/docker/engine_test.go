@@ -239,3 +239,38 @@ func TestDetector_PermissionDeniedSocketFallsThrough(t *testing.T) {
 		t.Errorf("Detect() = %v, %v, want the generic explanation of a busy port", got, ok)
 	}
 }
+
+// DOCKER_HOST at an unknown path leads to Podman, while Docker listens on its
+// usual socket. Both engines keep their own ports and names.
+func TestDetector_PodmanBehindTheFirstDockerSocket(t *testing.T) {
+	podman, dockerd := startEngine(t, "podman_"), startEngine(t, "")
+	d := New(DockerEngine, NewClient(podman.path), NewClient(dockerd.path))
+
+	fromDocker, okDocker := d.Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
+	fromPodman, okPodman := d.Detect(context.Background(), listener(8080, socket.TCP, "0.0.0.0"), nil)
+
+	if !okDocker || fromDocker.Terminator.Describe() != "docker stop pw-test" {
+		t.Fatalf("8125 = %+v, %v, want the Docker container", fromDocker, okDocker)
+	}
+	if !okPodman || fromPodman.Source != detect.SourcePodman {
+		t.Fatalf("8080 = %+v, %v, want the Podman container", fromPodman, okPodman)
+	}
+	if err := fromDocker.Terminator.Terminate(context.Background()); err != nil {
+		t.Fatalf("Terminate error: %v", err)
+	}
+	if len(dockerd.posts()) != 1 || len(podman.posts()) != 0 {
+		t.Errorf("POSTs: docker %v, podman %v, want the stop at Docker only", dockerd.posts(), podman.posts())
+	}
+}
+
+// Containers of different engines or sockets may share a name, so the name does
+// not identify what a stop acts on.
+func TestTerminator_CauseIDTellsContainersApart(t *testing.T) {
+	id := func(container string) string {
+		return (&terminator{command: "podman", id: container, name: "web"}).CauseID()
+	}
+
+	if id("aaa") == id("bbb") {
+		t.Errorf("CauseID() = %q for two containers named web", id("aaa"))
+	}
+}

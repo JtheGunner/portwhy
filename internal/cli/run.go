@@ -264,7 +264,7 @@ func stopAll(ctx context.Context, d Deps, reports []report.PortReport, flags Fla
 				continue
 			}
 			t := f.Explanation.Terminator
-			key := t.Describe()
+			key := causeKey(t)
 			if seen[key] {
 				continue
 			}
@@ -343,13 +343,22 @@ func noStopHint(f report.Finding) string {
 	return "cannot stop it: the owning process is not visible; try again with sudo"
 }
 
-// portsStoppedBy returns the ports held by a cause that the command stops.
-func portsStoppedBy(reports []report.PortReport, command string) []uint16 {
+// causeKey identifies what t stops. The description does, unless t says that
+// equal descriptions can mean different things.
+func causeKey(t kill.Terminator) string {
+	if c, ok := t.(interface{ CauseID() string }); ok {
+		return c.CauseID()
+	}
+	return t.Describe()
+}
+
+// portsStoppedBy returns the ports held by the cause with this key.
+func portsStoppedBy(reports []report.PortReport, cause string) []uint16 {
 	var ports []uint16
 	for _, r := range reports {
 		if slices.ContainsFunc(r.Findings, func(f report.Finding) bool {
 			t := f.Explanation.Terminator
-			return f.Blocked == "" && t != nil && t.Describe() == command
+			return f.Blocked == "" && t != nil && causeKey(t) == cause
 		}) {
 			ports = append(ports, r.Port)
 		}

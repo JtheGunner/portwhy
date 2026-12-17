@@ -68,15 +68,12 @@ func newDetector(fallback detect.Detector, platform ...detect.Detector) detect.D
 	// repository in home count as a project.
 	home, _ := os.UserHomeDir()
 	env := docker.SocketEnv{GOOS: runtime.GOOS, Getenv: os.Getenv, UID: os.Getuid(), Home: home}
-	var containers []detect.Detector
+	apis := map[docker.Engine][]docker.API{}
 	for _, e := range docker.FindEndpoints(env, docker.IsSocket, docker.ResolvePath) {
-		var daemons []docker.API
-		for _, path := range e.Paths {
-			daemons = append(daemons, docker.NewClient(path))
-		}
-		containers = append(containers, docker.New(e.Engine, daemons...))
+		apis[e.Engine] = append(apis[e.Engine], docker.NewClient(e.Path))
 	}
-	return chainDetectors(containers, home, fallback, platform...)
+	containers := docker.New(docker.DockerEngine, apis[docker.DockerEngine]...).With(docker.PodmanEngine, apis[docker.PodmanEngine]...)
+	return chainDetectors([]detect.Detector{containers}, home, fallback, platform...)
 }
 
 // chainDetectors orders the detectors: containers first (Docker, then Podman),

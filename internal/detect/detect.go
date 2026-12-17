@@ -22,6 +22,12 @@ const (
 	SourceProcess Source = "process"
 )
 
+// IsContainer reports whether the source is a container engine. The local
+// process holding the port then forwards to the container.
+func (s Source) IsContainer() bool {
+	return s == SourceDocker || s == SourcePodman
+}
+
 // Detail is one labelled line of an explanation.
 type Detail struct {
 	Key, Value string

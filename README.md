@@ -136,11 +136,11 @@ With `--kill`, a process, container or service that holds several of the ports i
 
 A published container port is explained with the container's name, image, mapping, uptime and restart policy. `--kill` stops the container through the engine's API on its Unix socket; no `docker` or `podman` CLI is run. Podman pods and Kubernetes are not handled.
 
-portwhy asks these sockets, as far as they exist:
+portwhy asks all of these sockets at once, as far as they exist. If two daemons publish the same port, the first in this order counts:
 
 | | Engine | Sockets |
 | :-: | --- | --- |
-| 🐳 | Docker (the first one that answers) | `$DOCKER_HOST` (`unix://` only), the current Docker context, `/var/run/docker.sock`, the rootless socket, then those of Docker Desktop, Colima, OrbStack and Rancher Desktop |
+| 🐳 | Docker | `$DOCKER_HOST` (`unix://` only), the current Docker context, `/var/run/docker.sock`, the rootless socket, then those of Docker Desktop, Colima, OrbStack and Rancher Desktop |
 | 🦭 | Podman | `$CONTAINER_HOST` (`unix://` only) |
 | 👤 | Podman, rootless | `$XDG_RUNTIME_DIR/podman/podman.sock`, `/run/user/<uid>/podman/podman.sock` |
 | 🔐 | Podman, rootful | `/run/podman/podman.sock` |
@@ -239,7 +239,7 @@ With port arguments (single ports or ranges), `0` and `1` follow the real occupa
 - portwhy never stops PID 1 or itself, re-checks the process start time before signalling (PID reuse), and verifies afterwards that the port is free.
 - A process owned by another user is reported with a `sudo` hint. portwhy never escalates silently.
 - A port held by a process that portwhy cannot see is never reported as free.
-- Known port forwarding helpers of a container runtime or its VM (Docker Desktop, `docker-proxy`, OrbStack, Lima, Colima, Rancher Desktop, rootless Docker, Podman Machine) are never stopped, because that can take down the whole environment. portwhy explains them with a warning, and `--kill` exits with code `3`. A port that the daemon portwhy asks reports as published is stopped with `docker stop` or `podman stop` as usual.
+- Known port forwarding helpers of a container runtime or its VM (Docker Desktop, `docker-proxy`, OrbStack, Lima, Colima, Rancher Desktop, rootless Docker and Podman, `conmon`, Podman Machine) are never stopped, because that can take down the whole environment. portwhy explains them with a warning, and `--kill` exits with code `3`. A port that a reachable daemon reports as published is stopped with `docker stop` or `podman stop` as usual.
 - Which container sockets are asked is listed under [Docker and Podman](#-docker-and-podman).
 - Ctrl-C ends `--kill` immediately, also at a prompt: nothing more is asked or signalled. A signal already sent is not undone.
 - Hints warn when the cause will come back, for example a Docker restart policy or a systemd `Restart=` setting. A systemd explanation says whether the port holder is the main process of the unit and warns that `systemctl stop` ends the whole unit.

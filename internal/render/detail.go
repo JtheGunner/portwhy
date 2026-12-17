@@ -267,7 +267,7 @@ func blockFacts(findings []report.Finding) []fact {
 			value += fmt.Sprintf(" +%d more", n)
 		}
 		label := labelProcess
-		if primary.Explanation.Source == detect.SourceDocker {
+		if primary.Explanation.Source.IsContainer() {
 			label = labelHostProcess
 		}
 		facts = append(facts, fact{label, value})

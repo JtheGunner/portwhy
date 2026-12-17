@@ -457,14 +457,33 @@ func TestDetector_TriesNextDaemonWhenOneDoesNotAnswer(t *testing.T) {
 	}
 }
 
-func TestDetector_FirstAnsweringDaemonWins(t *testing.T) {
+func TestDetector_PreferredDaemonWinsForAPortBothPublish(t *testing.T) {
+	first := &fakeAPI{containers: fixtureContainers(t)}
+	second := &fakeAPI{containers: fixtureContainers(t)}
+
+	got, ok := New(DockerEngine, first, second).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
+
+	if !ok {
+		t.Fatal("Detect() did not match")
+	}
+	if err := got.Terminator.Terminate(context.Background()); err != nil {
+		t.Fatalf("Terminate error: %v", err)
+	}
+	if len(first.stoppedIDs) != 1 || len(second.stoppedIDs) != 0 {
+		t.Errorf("stopped by first %v, by second %v, want only the preferred daemon", first.stoppedIDs, second.stoppedIDs)
+	}
+}
+
+// A socket that answers first, for example DOCKER_HOST leading to Podman, must
+// not hide the containers of the daemons behind the other sockets.
+func TestDetector_AsksFurtherDaemonsForOtherPorts(t *testing.T) {
 	first := &fakeAPI{containers: publishing("0.0.0.0")}
 	second := &fakeAPI{containers: fixtureContainers(t)}
 
 	_, ok := New(DockerEngine, first, second).Detect(context.Background(), listener(8125, socket.TCP, "0.0.0.0"), nil)
 
-	if ok {
-		t.Error("Detect() used the containers of a lower-priority daemon")
+	if !ok {
+		t.Error("Detect() did not find a port that only the second daemon publishes")
 	}
 }
 

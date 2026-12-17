@@ -17,7 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `--dry-run` without `--kill` is an error.
 - `--kill` asks once when one process, container or service holds several of the ports, names them in the prompt and reports each port on its own.
 - `--kill` no longer asks for confirmation when stdout is redirected or piped, because the explanation is not on screen. Nothing is signalled and the exit code is `3`; `--yes` and `--dry-run` work as before.
-- Known port forwarding helpers of Docker and its VMs get a warning and are no longer offered for stopping; `--kill` exits with code `3` for them.
+- Known port forwarding helpers of Docker, Podman and their VMs get a warning and are no longer offered for stopping; `--kill` exits with code `3` for them.
 - `--source docker` no longer includes Podman containers, also when Podman is reached through `docker.sock` or `DOCKER_HOST`.
 
 ### Fixed
@@ -33,6 +33,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - With `--kill --force`, the explanation and the JSON `terminate.command` show the `kill -KILL` command that is run.
 - A failed `--kill` names the port only once in its status line.
 - A Docker socket that does not answer no longer hides the other sockets.
+- Containers of every reachable daemon are found, not only those of the first one that answers.
 
 ## [0.3.2] - 2026-12-16
 

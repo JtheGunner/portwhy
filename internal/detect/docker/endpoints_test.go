@@ -76,8 +76,8 @@ func TestFindEndpoints(t *testing.T) {
 		}
 		return p
 	}
-	docker := func(paths ...string) Endpoint { return Endpoint{paths, DockerEngine} }
-	podman := func(path string) Endpoint { return Endpoint{[]string{path}, PodmanEngine} }
+	docker := func(path string) Endpoint { return Endpoint{path, DockerEngine} }
+	podman := func(path string) Endpoint { return Endpoint{path, PodmanEngine} }
 	tests := []struct {
 		name    string
 		present []string
@@ -89,8 +89,8 @@ func TestFindEndpoints(t *testing.T) {
 			[]Endpoint{docker(dockerSock), podman(rootlessXDG)},
 		},
 		{
-			"all Docker sockets share one endpoint", []string{dockerSock, desktopSock, rootful}, identity,
-			[]Endpoint{docker(dockerSock, desktopSock), podman(rootful)},
+			"every Docker socket before Podman", []string{dockerSock, desktopSock, rootful}, identity,
+			[]Endpoint{docker(dockerSock), docker(desktopSock), podman(rootful)},
 		},
 		{"docker.sock linked to Podman", []string{dockerSock, rootful}, linked, []Endpoint{podman(rootful)}},
 		{
@@ -100,12 +100,11 @@ func TestFindEndpoints(t *testing.T) {
 		{"Podman only", []string{rootful}, identity, []Endpoint{podman(rootful)}},
 		{"none", nil, identity, nil},
 	}
-	same := func(a, b Endpoint) bool { return a.Engine == b.Engine && slices.Equal(a.Paths, b.Paths) }
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := FindEndpoints(testEnv("linux", ""), func(p string) bool { return slices.Contains(tt.present, p) }, tt.resolve)
 
-			if !slices.EqualFunc(got, tt.want, same) {
+			if !slices.Equal(got, tt.want) {
 				t.Errorf("FindEndpoints() = %v, want %v", got, tt.want)
 			}
 		})

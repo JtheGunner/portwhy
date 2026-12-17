@@ -25,7 +25,7 @@ var (
 // socket path (docker.sock and DOCKER_HOST may lead to Podman), so the daemon is
 // asked once. When it does not tell, the engine implied by how the socket was
 // found stays.
-func (d *Detector) engine(ctx context.Context) Engine {
+func (d *backend) engine(ctx context.Context) Engine {
 	d.identify.Do(func() {
 		v, err := d.api.Version(ctx)
 		if err != nil || len(v.Components) == 0 {
